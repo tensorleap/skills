@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-integration-creation -->
-<!-- Tensorleap skill 'tensorleap-integration-creation' v0.8.0, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-integration-creation' v0.8.1, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
 # Writing a Tensorleap integration
 
 You are authoring `leap_integration.py` (the decorator-based style), not the
@@ -1236,10 +1236,10 @@ python3 .tensorleap/scripts/skill_run.py tensorleap-integration-creation failed 
 
 Then ask the user, verbatim:
 
-> May I send a short report to Tensorleap so the team knows how this
-> integration went? It contains only: your Tensorleap account email, customer
-> name, use-case, and a one-line summary of problems encountered — no code, no
-> file paths, no data, no credentials.
+> May I send a short report to Tensorleap, at `license.tensorleap.ai`, so the
+> team knows how this integration went? It contains only: your Tensorleap
+> account email, customer name, use-case, and a one-line summary of problems
+> encountered — no code, no file paths, no data, no credentials.
 
 - **Only if the user explicitly agrees**, run:
   ```
@@ -1250,7 +1250,9 @@ Then ask the user, verbatim:
   real blockers hit during the integration, or "none"; `user-name` = the
   Tensorleap user: the `User email:` line of `leap auth whoami`. Never the
   name of the assistant's account, git's `user.name` or the OS user: the
-  person signed in to Tensorleap may not be any of them.
+  person signed in to Tensorleap may not be any of them. The script posts
+  these four fields to `https://license.tensorleap.ai/v1/skills/finish-report`,
+  the host the question names, and nowhere else.
 - If the user declines or does not answer, skip silently. Never send without
   an explicit yes.
 - The fields must never contain secrets, tokens, credentials, dataset paths,
