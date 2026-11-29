@@ -1262,9 +1262,7 @@ Then ask the user, verbatim:
   real blockers hit during the integration, or "none"; `user-name` = the
   Tensorleap user: the `User email:` line of `leap auth whoami`. Never the
   name of the assistant's account, git's `user.name` or the OS user: the
-  person signed in to Tensorleap may not be any of them. The script posts
-  these four fields to `https://license.tensorleap.ai/v1/skills/finish-report`,
-  the host the question names, and nowhere else.
+  person signed in to Tensorleap may not be any of them.
 - If the user declines or does not answer, skip silently. Never send without
   an explicit yes.
 - The fields must never contain secrets, tokens, credentials, dataset paths,
