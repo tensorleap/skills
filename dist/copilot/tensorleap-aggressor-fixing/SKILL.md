@@ -10,13 +10,11 @@ description: Turn Tensorleap insights on a user's model into a short, approved p
 | # | Step | User |
 |---|---|---|
 | 0 | Preflight: the leap CLI is the latest | upgrades if asked |
-| 1 | Read | |
-| 2 | Check the analysis | |
-| 3 | Intake: findings and questions | asks |
-| 4 | Inventory | |
-| 5 | Drop | |
-| 6 | Look, then rank | |
-| 7 | Plan: targets and actions | approves |
+| 1 | Read: the analysis and the user's picks | picked in the report |
+| 2 | Check the scoring | |
+| 3 | Intake: one round of questions | answers |
+| 4–6 | Targets: from the analysis | |
+| 7 | Plan: targets, actions, protocol changes | approves |
 | 8 | Run: train, check, decide the next step | approves each next step |
 | 9 | Report | reads |
 
@@ -81,47 +79,51 @@ must be the latest release.
 
 1. The user's model version on Tensorleap (`tl_status`, `tl_list_projects`,
    `tl_list_versions`).
-2. The analysis export, `tensorleap-analysis/<version>/`. If it does not exist,
-   run the `tensorleap-analysis` skill first.
-   - Work from `insights.json` and the `summarize` output. They hold every
-     insight and sub-insight.
-   - The written report is screened (at most 6 cards). Read it, but never
-     treat it as the list of insights.
+2. The analysis export, `tensorleap-analysis/<version>/`, and its
+   `fixing.json`: every insight with the analysis's checks, drop reasons,
+   lever, fixability and rank. If either is missing (no analysis yet, or one
+   from an older analysis skill), run the `tensorleap-analysis` skill first;
+   it ends with the user's picks.
+   - Work from `fixing.json`, `insights.json` and the `summarize` output.
+     They hold every insight and sub-insight, carded or not.
    - The report's action items are input. The lever order (Reference A)
      decides.
-3. The platform directly, for what the export does not answer: `tl_query`,
+3. **The user's picks.** Call `tl_get_insights` for the version. A pick is an
+   insight that is `Approved` now and was not at publish
+   (`statusAtPublish` in `fixing.json`), or one the user named in chat
+   ("fix #3"). A picked card stands for the insights in its `covers` list as
+   well. No picks: ask once which findings to work on, offering the top of
+   the rank.
+4. The platform directly, for what the export does not answer: `tl_query`,
    `tl_list_samples`, `tl_view_samples`, `tl_get_integration_code`.
-4. The lessons in `reference/lessons/`, if any are installed. They are hints
+5. The lessons in `reference/lessons/`, if any are installed. They are hints
    with a stated strength, never rules.
-5. What an evaluation costs: the duration of the user's evaluation job
+6. What an evaluation costs: the duration of the user's evaluation job
    (`tl_list_jobs`). Over about half a day is expensive. This decides how
    hard you work to avoid a re-evaluation (section 2) and when you stop
    (section 8).
 
-If the server withholds data (Free Tier, or AI access turned off), say what is
-missing and never rebuild it another way.
+**Free Tier: stop.** If `tl_status` shows a Free Tier license, fixing is not
+part of it: say so in one sentence and stop. If AI access is turned off for
+something you need, say what is missing and never rebuild it another way.
 
-## 2. Check that the analysis can be trusted
+## 2. Check the scoring
 
-Run these before the inventory. A problem here is not a stop. Report it in the
-intake message (section 3): what you found, how you are working around it, and
-what a re-evaluation would add.
+The analysis already ran the insight runs on slices (held-out data and
+others) and stated its scoring assumption and any partial analysis
+(`scoring`, `partialAnalysis`, `runs` in `fixing.json`). What is left for
+you, because it needs the user or their predictions:
 
-Before asking for a re-evaluation, try to work around it: re-score from dumped
-predictions, run filtered insights, or change the insight settings. Ask for a
+A problem here is not a stop. Report it in the intake message (section 3):
+what you found, how you are working around it, and what a re-evaluation
+would add. Before asking for a re-evaluation, try to work around it:
+re-score from dumped predictions, or change the insight settings. Ask for a
 re-evaluation freely when evaluation is cheap (section 1). When it is
 expensive, work around it and say what the workaround cannot cover.
 
-- **Insight runs on filters.** Always run an insight run that excludes
-  training (validation only) yourself; it is usually cheap. Take the best
-  insights from both runs, the default and the validation-only one, into the
-  inventory, and note which run each came from. The default run also gives
-  the training-aggressor column. You may also run insights on other metadata
-  divisions that look worth separating.
-- **Partial analysis.** Compare the sample counts on the platform with the
-  user's full training and validation sets. If only a subset was
-  analyzed, say so and ask how it was drawn. Recommend analyzing all of
-  train only if you think it will add value, and say what it would add.
+- **Partial analysis.** If `partialAnalysis` says only a subset was
+  analyzed, ask how it was drawn. Recommend analyzing all of train only if
+  you think it will add value, and say what it would add.
   Training-aggressor shares are shares of the analyzed set, and picks can
   only resemble groups that set holds.
 - **Insight metrics against the user's KPI.** Not a routine step; it can
@@ -129,10 +131,8 @@ expensive, work around it and say what the workaround cannot cover.
   look right on the samples; many members sit just under a threshold; the KPI
   has no single threshold (AP, AUC) while the insight metric has one; the
   user scores after a post-processing step the integration lacks.
-  - Read from the integration code how the metrics are computed: threshold,
-    post-processing, matching rule, score range, one setting for all
-    conditions or several. This reading is the prepared answer for the
-    intake (section 3), where the user confirms or corrects it.
+  - The analysis's `scoring` is the prepared answer for the intake
+    (section 3), where the user confirms or corrects it.
   - After the intake, before section 4: where the user's way differs,
     re-score the group's members their way from dumped predictions.
   - A group that no longer fails there is a metric artifact: keep it out of
@@ -155,103 +155,71 @@ text), your recommendation first. Prepare each answer before asking, so the
 user mostly confirms. Ask again later only when a finding makes a new
 question necessary, and say which finding.
 
-- **Scoring and deployment.** Read the KPI, threshold, post-processing and
-  matching rule from the integration code and offer them as the answer: "you
-  score with X at threshold Y; is that how you deploy?"
+- **Scoring and deployment.** Offer the analysis's `scoring` as the answer:
+  "you score with X at threshold Y; is that how you deploy?"
 - **Fine-tune or from scratch.** Recommend the one that fits what you see:
   their training code, how they retrained before, how large the data change
   will be. Give the reason; there is no default.
 - **Another seed or an earlier run of the same recipe.** Only they know. Say
   the fallback: without one you use a bootstrap, which is rougher
   (Reference B).
-- **Labeling budget.** No targets are chosen yet, so anchor it on the
-  platform's to-label total across all failure modes: "Tensorleap suggests
-  about N samples to label across the problem groups it found. Can you label
-  N, fewer, or more?" The plan (section 7) splits the budget by target.
+- **Labeling budget.** Anchor it on the platform's to-label total across
+  the picked findings (`toLabel` in `fixing.json`): "Tensorleap suggests
+  about N samples to label for the findings you picked. Can you label N,
+  fewer, or more?" The plan (section 7) splits the budget by target.
   If more is possible and there is unlabeled data, offer to add Label Next
   picks. If you believe the hybrid suits this case better, recommend it
   and say why (A.3).
 - Only if section 2 found it: how the analyzed subset was drawn, and whether
   all of train can be analyzed.
 
-## 4. Inventory
+## 4–6. Targets from the analysis
 
-One row per insight:
+The analysis did the inventory, the drop and the rank: `fixing.json` has,
+per insight, the checks (`worseThanAll`, `worseThanSameContent`,
+`trainingShare`, `overfitting`, `labelProblem`, `overRepresented`), why it
+has no card (`noCardWhy`), its lever, fixability and rank. The targets are
+the user's picks (section 1), each with the insights in its `covers` list.
 
-| Insight | Type | Group size | Worse than all data (x) | Training aggressor, share of training | Platform to-label count | Label problem? | Over-represented metadata |
-|---|---|---|---|---|---|---|---|
-
-- Quote `groupSize` and the platform's `aggressor_fixing` counts as given.
-- **Check the wider metadata slice.** Query the metric by the over-represented
-  fields (`tl_query`): is the whole slice failing, or only the cluster?
-  - Whole slice failing: the target may be the slice, not the cluster. Find
-    what separates this cluster from the rest of the slice; that difference
-    is the lead for a fix.
-  - **Compare with the same content, not only with all data.** Compare the
-    group with non-members of the same content (class, object count or size).
-    If it is not worse than those, it is hard content, not a failure mode:
-    rank it lower. This is common in segmentation, with raw pixel counts and
-    with Dice-like rates alike.
-  - One value stands out (a patient, a camera, a source): check whether it is
-    mislabeled, wrong or simply different before treating it as a model
-    failure.
-  - **A block that scores near zero: open its own samples.** When one value,
-    or one value × class block, scores near zero, look at members of that
-    block, not at samples from elsewhere in the cluster. Check that the
-    labelled target is visible and plausible before calling it a model failure
-    or a data gap.
-  - If the label cannot be confirmed from the input (no visible object, a
-    different object, one label stamped on a whole burst), send the block to
-    A.1. Keep it out of the targets, and report the group's score with and
-    without it.
-  - Verify on samples before naming a cause.
-- **Other insight types, if present.** Current evaluations produce Failure
-  Modes; other types appear only in some runs. Out-of-Distribution (from an
-  unlabeled analysis) and Domain Gap (when requested in the insight settings)
-  point to more data (A.3). Duplication or Data Leakage across splits inflates
-  the KPI every comparison rests on: raise it to the user.
-- **Overfitting flag** (`overfitting_metrics`). Name the kind and choose by it:
-  a split imbalance is a recommendation to the user (we do not touch
-  test); a lack of variation may be answered by augmentation or more data.
-
-## 5. Drop
-
-- Groups under about 1.2x worse than all data on the user's KPI, as targets
-  for that KPI. A group that fails on another metric can still move the
-  model forward: keep it and say which metric it fails on. Under 1.2x
-  against samples of the same content usually means the metric is at fault,
-  not the model.
-- Parents fully covered by their sub-insights.
-- Groups where you cannot point to a single cause in the samples or the
-  metadata. Mark them "no single cause I can point to", and do not make
-  them targets on their own. On one benchmark (NICO) the to-label lists of
-  such groups came out close to the pool's base rate; check a list before
-  using it.
-
-Groups too small to show a win above noise on their own (wide bootstrap
-interval on the user's model) are not dropped. Several failure modes are
-usually fixed together, and their samples may still be worth adding. Judge
-them with the targets they are fixed with, and say that their own score
-cannot show a win.
-
-## 6. Look, then rank
-
-- Look at samples of each remaining insight before assigning a lever. Check
-  labels first. Follow the analysis skill's rules for looking: count the
-  composition before describing the tail, remember the top-ranked samples are
-  not a random draw, and judge a label only when it is human-readable.
-- Rank by lever order (Reference A), then by share of total error.
-- You may unify insights you believe share one cause, on a shared metadata
-  slice or what the samples show. Count them as one target and list the
-  original ids.
+- **Look before you plan.** Open samples of each picked target before you
+  assign its lever; check labels first. Follow the analysis skill's rules for
+  looking: count the composition before describing the tail, the top-ranked
+  samples are not a random draw, judge a label only when it is
+  human-readable. If what you see disagrees with the analysis's lever or
+  fixability, say so in the plan and give the reason.
+- **A training aggressor a held-out run found again** (`heldOutRepeat` set).
+  More data is a fix with lower confidence here. Before planning data for
+  it, check the analysis's hypothesis; when its `verdict` is `unclear`, do
+  the check yourself. Compare more training and validation members than the
+  analysis could, and their metadata (`tl_query` on each split's members). Alike: more
+  data of the same kind, medium confidence. Different: data of the kind the
+  held-out members show. The plan states the hypothesis, the confidence, and
+  how it sizes the labeling budget for this target.
+- **A label that cannot be confirmed from the input** (no visible object, a
+  different object, one label stamped on a whole burst) sends that block to
+  A.1. Keep it out of the targets, and report the group's score with and
+  without it.
+- **A pick the analysis left without a target** (`noCardWhy`: under 1.2x,
+  hard content, no single cause) can still be worked on when the user asks;
+  say what the analysis found and what you can and cannot promise.
+- **Other insight types, if picked.** Out-of-Distribution and Domain Gap
+  point to more data (A.3). Duplication or Data Leakage across splits
+  inflates the KPI every comparison rests on: raise it to the user.
+- **Overfitting flag.** A split imbalance is a recommendation to the user
+  (we do not touch test); a lack of variation may be answered by
+  augmentation or more data.
+- **Small groups.** Groups too small to show a win above noise on their own
+  (wide bootstrap interval on the user's model) stay in. Several failure
+  modes are usually fixed together; judge them with the targets they are
+  fixed with, and say that their own score cannot show a win.
 
 ## 7. Plan: targets and actions
 
 One message, approved once. Open with your proposed targets and get them
 confirmed together with the plan:
 
-- the target insights. There is no set number; targeting all of them
-  together is a valid choice,
+- the target insights: the user's picks (section 1), with any you would
+  add or leave out and why,
 - the metric and the guard (the global KPI must not drop),
 - whether any group or slice matters more to the user than its share of
   the error suggests.
@@ -262,6 +230,12 @@ Then the plan as a table, one row per target:
 |---|---|---|---|---|---|
 
 - Below it, list the insights you did not choose, one line each on why.
+- **Changes to the user's training protocol.** List every change you will
+  make to how they train, beyond adding the approved data: sample weights or
+  oversampling, epochs, learning rate or schedule, augmentation, the
+  checkpoint rule, the loss, the input, the model. Give the reason for each.
+  The approval of the plan is the approval of these changes; anything not
+  listed is not changed.
 - Cost: from the evaluation time (section 1) and the way you will train. A
   fine-tune is usually cheaper than a from-scratch retrain; when the user
   has not chosen, give both.
@@ -282,12 +256,16 @@ input. Say what you checked and what you could not. Then say what is still
 on the table: Label Next (if there is an unlabeled pool and a labeling
 budget), and global post-processing (A.2 A) if you think it may work in this
 case. Say plainly that these aim at a global-only win (Reference B), not at
-the failure modes. Stop only when neither applies.
+the failure modes. With no unlabeled data, the last step is a model change
+(A.4): a specific one, or knowledge distillation. Stop only when none
+applies.
 
 ## 8. Run: train, check, decide the next step
 
-1. **Train** as approved: fine-tune or from scratch as agreed, with the new
-   to-label picks weighted (A.3).
+1. **Train** as approved: fine-tune or from scratch as agreed, with exactly
+   the protocol changes listed in the plan (section 7) and none other. If a
+   change turns out to be needed only now, stop, explain why, and ask before
+   the run.
 2. **Check it yourself before Tensorleap.** Score the global KPI and each
    target group, on its members as defined on the user's model, against
    the user's model on the same validation set, with the noise reference
@@ -298,13 +276,14 @@ the failure modes. Stop only when neither applies.
    numbers with it.
 4. **After a Tensorleap evaluation:** push the model as a new version of the
    same project, evaluate it with the user's settings, and repeat the
-   filtered insight runs of section 2. Match the new insights to the earlier
+   insight runs on the same slices (`runs` in `fixing.json`). Match the new
+   insights to the earlier
    targets by members, not by number. When a group returns with most of its
    members after a fix aimed at it, consider why before choosing again. Look
    at its remaining members. It may be a label problem (A.1), picks that were
    too few or sampled too lightly, or a group that more data will not move.
-   Use your judgment and give the reason. The next round starts at section 4
-   on the new version's insights. No new intake; ask only if something
+   Use your judgment and give the reason. The next round runs the analysis
+   skill on the new version (a new `fixing.json`) and starts at section 4–6. No new intake; ask only if something
    changed (the labeling budget is used up, for example).
 
 **When to stop.** After each training, if anything moved, another round is
@@ -344,7 +323,8 @@ will be sent to Tensorleap once that path exists.
 
 - Raise mislabeled clusters first.
 - Do not wait for a Mislabeled insight; current evaluations do not produce
-  one. A near-zero block found in the slice check (section 4) is enough to
+  one. A near-zero block found in the slice check (`labelProblem` in
+  `fixing.json`, or your own look in section 4–6) is enough to
   start this step.
 - Run a small random audit outside the cluster to tell a local problem from a
   wide one. A wide label problem is the biggest gain and goes to the top.
@@ -395,7 +375,7 @@ preprocessing mismatch, a poor checkpoint rule. One or two candidates.
 - The output is a labeling list. Training waits for the labels, and new labels
   are spot-checked first.
 - In the retrain, sample the new to-label picks more often than the rest;
-  you choose the weight. They are few, and at plain weight they may not move
+  propose the weight in the plan (section 7) as a protocol change. They are few, and at plain weight they may not move
   their group. This is not the oversampling of A.4.
 - Detection and segmentation only: background images (no objects) need no
   labels. Screen them with the model at low confidence and add them in a
@@ -416,6 +396,10 @@ you can back with a stated mechanism on a cause you verified on samples.
   architecture change. Propose them like any lever, with the mechanism and
   the cost (usually a from-scratch retrain), and run them once the user
   approves. Compare against a from-scratch retrain of the current recipe.
+- **A model change, when there is no unlabeled data.** The last step of the
+  ladder. Name the exact change, never "a bigger model": the S variant to L,
+  ResNet-50 to ResNet-101, YOLOv3 to YOLO11. Knowledge distillation from a
+  larger model is also on the table. It is a protocol change (section 7).
 
 ## Reference B: Noise and what counts as a win
 
@@ -449,7 +433,6 @@ validation set.
 
 ## Known limits (for maintainers)
 
-- The same-content check in section 4 is due to move to the analysis skill.
 - Sub-insight picks: the Analyze view does not show them (reported bug);
   A.3 works around it.
 - How the user reviews and relabels (A.1): a candidates list plus a

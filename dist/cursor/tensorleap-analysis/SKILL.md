@@ -159,7 +159,9 @@ that evaluation's dashboard and insights (what this skill reads). It does not
 include Sample Analysis, dataset curation (Label Next, Unlabeled, Domain Gap,
 Synthetic, Pruning, Splitting, Fix Aggressor), or the insights' unlabeled-samples
 list and synthetic-data action. On a Free Tier server, never point the user to
-those.
+those. Fixing is not part of the Free Tier either: the report carries no
+fixability chips, you write no `fixing.json` (Step 6), and the round after the
+report (Step 6) offers no fix.
 
 **AI access.** An admin can turn off what assistants may read (gear icon >
 AI ACCESS). `tl_status` and `tl_list_projects` show what is turned off. If a
@@ -279,6 +281,40 @@ your eyes only: the report names samples and views, never files.
 **Repeat runs re-export.** The export tool rewrites the directory in a few
 seconds; after a crash or a report edit just call it again and re-run
 `digest`. `chart.png`, `boxes.jpg` and thumbnails already present are kept.
+
+**Insight runs on slices.** The version's own insights mix training and
+held-out samples, and a slice that behaves differently can hide inside them.
+Run insights on slices yourself, without asking; this is part of the
+analysis. Tell the user in one sentence before the first run what you are
+starting and that the runs show up in the project's insights.
+
+- **Always: held-out data only.** One run that excludes training (the
+  validation split, or validation and test when the user evaluates on
+  both). Its insights show what fails on data the model never fit.
+- **Other slices worth separating.** A metadata field whose values divide
+  the data into populations that look different (site, camera, sensor,
+  source, a patient group), where `tl_query` shows a slice clearly worse
+  than the rest, or the integration code says the populations were collected
+  apart. One run per slice.
+- **Budget: one hour of compute for all runs together**, no fixed number.
+  Start with the held-out run, time it (`tl_list_jobs`, `tl_wait_for_job`),
+  and estimate the next ones from it. A slice that would go over the hour is
+  not run: keep it, with its estimate, for the round after the report
+  (Step 6).
+- A run with the same filters already in the project: use it, don't start
+  another. A run that finds nothing adds no insights; that is a result.
+- Then call `tl_export_analysis` again and re-run `digest`, so the runs'
+  insights are in `insights.json`. Once the version has slice runs (yours
+  or older ones), the export's `population.csv` and the digest's all-data
+  contrast can cover only the last run's slice. Check the row count against
+  the number of labeled samples `tl_query` gives for all splits; when it is
+  short, take every all-data baseline from `tl_query`. `tl_get_insights` shows each run's
+  insights with the run's filters (`run.filters`, `run.name`); note which
+  run each insight came from. If the export leaves a run's insights out,
+  work on them from `tl_get_insights`, `tl_query` and `tl_list_samples`.
+- `tl_run_insights` missing (an older server), the tool refuses, or the
+  version is on a Free Tier server: skip the runs and say so in one sentence
+  of the report's summary.
 
 ## Step 4: Establish the domain
 
@@ -482,6 +518,74 @@ per card:
   card ("animals on roads" + "cats on roads at night"), the reader can't
   tell which to act on.
 
+**Fixing context: what each finding would take to fix.** The user picks
+what to fix from this report, so every card must already be a target the
+fixing skill would accept, and ranked the way it would rank it. Skip this on
+a Free Tier server (Step 1). For each Failure Mode, after the playbook walk:
+
+- **How the metric is scored.** Read from the integration code the
+  threshold, post-processing and matching rule behind the metrics. The
+  summary states it once as an assumption ("scored as mean IoU at threshold
+  0.5, no post-processing"), never as a question. When the integration shows
+  the full training or validation size and the platform analyzed fewer, the
+  summary says that too.
+- **Compare with the same content, not only with all data.** Compare the
+  group with non-members of the same content (class, object count or size;
+  `tl_query`). Not worse than those: it is hard content, not a failure mode.
+  No card; one Notes line.
+- **A block that scores near zero: open its own samples.** When one value,
+  or one value × class block, scores near zero, look at members of that
+  block. If the label cannot be confirmed from the input, it is a label
+  problem (root cause `Mislabeling` or `Label quality`); give the group's
+  score with and without the block.
+- **No card, one Notes line each:** under ~1.2x worse than all data on the
+  scored metric (a group that fails on another metric keeps its card and
+  says which metric); a parent fully covered by its sub-insights; a group
+  where neither the samples nor the metadata show a single cause.
+- **One cause, several insights.** When insights share one cause (a shared
+  metadata slice, what the samples show), the clearest one gets the card and
+  its analysis says it stands for N groups with the same cause; each other
+  one gets a Notes line naming that card (playbook: "One failing population
+  per insight"). `fixing.json` (Step 6) lists them under the card.
+- **A training aggressor that a held-out run finds again.** The group's
+  training share is clearly above all labeled data's (playbook check 1), and
+  a held-out run (Step 3) found its validation members again: count the
+  sample ids the two share ("250 of its validation members, in a held-out
+  group of 273"). Shared validation members, not similar content; members
+  spread over several held-out insights count together. The
+  failure holds where the model never trained, so more data is a fix with
+  lower confidence than usual.
+  - Say so in one sentence of the card's analysis, with both counts.
+  - Open training members and validation members side by side and write one
+    hypothesis. Alike (same look, same failure): the model fails on the
+    content itself; more data of the same kind is a likely fix, with medium
+    confidence. Different: the held-out members are a population of their
+    own; more data of that kind is the fix, and the card names it. Too few
+    samples to tell: say so; the fixing skill checks it.
+  - The platform's samples to label stay on the card as an option, with the
+    confidence stated.
+  - A group whose training share matches all labeled data's is not this case
+    even when a held-out run finds it again: more labeled data next to it can
+    help as usual.
+- **The lever**, the first that applies: labels (a mislabel or label
+  problem); a cheap check (a threshold or post-processing change, a training
+  recipe finding in the code such as augmentation turned off); more data
+  (not a training aggressor, or one the held-out check above says more data
+  can fix, and the platform found samples to label); a
+  training change (augmentation, oversampling, a loss term, a specific model
+  change).
+- **Fixability**, one chip, exactly one of these four: `Quick fix` (labels or
+  a cheap check explain it), `Fix with data` (more data is the lever and
+  there are samples to label), `Fix with training` (a training change is the
+  lever, with a mechanism you saw on the samples or a metadata column
+  measures), `Hard to fix` (no lever you can argue). No other words. A group
+  with no samples you could look at and no column that measures its cause
+  is `Hard to fix`; its analysis says the cause could not be checked.
+- **Rank** by severity and fixability together, by judgment, not by a
+  formula: a high- or mid-severity finding likely to be fixed comes before a
+  high-severity one that is hard to fix. Then by share of the total error.
+  This rank decides which findings get cards (Step 6).
+
 ## Step 6: Write the report
 
 Follow **`reference/report-template.md`** (report.json schema,
@@ -491,8 +595,7 @@ renders it. **The body is grouped by insight TYPE in the Insights panel's
 order** (Failure Mode → Out of Distribution → Duplication → Data Leakage →
 Domain Gap → Mislabeled; the template has each type's plain-word title, its
 `kind` and one-line meaning), one group per type present, ordered by
-severity then affected-sample count within the group (the report's findings
-table says so). Each finding gets: chips, a bold one-sentence **bottom
+severity within the group, then the more fixable first (below). Each finding gets: chips, a bold one-sentence **bottom
 line**, the **root-cause label** (Data gap / Label quality / Mislabeling /
 Split problem / Model behavior, the family your playbook walk diagnosed,
 with a one-line caption; fixed vocabulary so it reads as a consistent
@@ -557,13 +660,27 @@ render, the root cause or the order of the cards breaks the fixed rules, or
 the text uses the platform's vocabulary. stderr lists every problem; fix
 them all and re-run. Never publish a report that did not pass.
 
-**At most 6 insights get a card.** When the run has more, keep the 6 with
-the strongest case, severity first, then how much of the data the finding
-touches and whether it carries a distinct action, and give every other
-insight its one-line Notes entry. Fewer than 6 worth carding → write fewer;
-never pad.
+**At most 8 full cards and 8 short cards.** Take the findings in the rank
+of Step 5 (on a Free Tier server: severity first, then how much of the data
+the finding touches). The first 8 get full cards. The next 8 get short
+cards: title, chips, bottom line, root cause, split and contrast, one
+paragraph of analysis and the "Do next" items; no `samples` and no
+`observations`. Every other insight gets its one-line Notes entry, as do
+those Step 5 left without a card. Fewer worth carding → write fewer; never
+pad. **No fixable failure mode is left out:** every finding that kept its
+card through Step 5 and is `Quick fix` or `Fix with data` gets one of the 16
+cards before any `Hard to fix` finding does. If they alone are more than 16,
+say so in the summary and list the rest in `fixing.json`.
 
-Order insights by `severity` descending. **Lead every card with what
+**Fixability on the card.** Each card's chips end with its fixability chip
+(Step 5); not on a Free Tier server. "Do next" may list general actions
+that would help (targeted augmentation, for example) as options, but never
+offers Label Next as the fix for one finding: Label Next covers the data as
+a whole, not one failing group.
+
+Within each type group, order the cards by `severity` descending
+(check-report enforces it); within a severity, the more fixable first. The
+cross-group priority lives in the summary. **Lead every card with what
 is going wrong**, what fails and why, named in plain ML terms, and write for
 an ML engineer with zero knowledge of Tensorleap: no blob paths, filter
 JSON, or raw payload field names (the template's language rules are
@@ -604,6 +721,42 @@ keep the local files and say so in the closing message. If it asks for
 `leap cli upgrade -s | bash`, give the reload step (Step 1), and publish
 after it. Then add the published link to report.md, under its title.
 
+**Then write `<out-dir>/fixing.json`**, the hand-off to the fixing skill (not
+on a Free Tier server). It holds every insight of the run, carded or not,
+so the fixing skill starts from your analysis instead of redoing it:
+
+```json
+{
+  "project": "PROJECT", "version": "VERSION", "skillVersion": "0.6.0",
+  "published": "2026-11-29T10:00:00Z", "link": "the published link",
+  "scoring": "the assumption the summary states",
+  "partialAnalysis": "what was analyzed against the full sets, or null",
+  "runs": [{"name": "default"}, {"name": "held-out", "filters": "...", "minutes": 12}],
+  "notRun": [{"slice": "camera", "why": "would pass the hour", "hours": 1.5}],
+  "insights": [
+    {"id": "insight-3", "run": "default", "type": "low_performance",
+     "statusAtPublish": "InReview", "card": "full",
+     "groupSize": 314, "worseThanAll": 2.4, "worseThanSameContent": 1.9,
+     "trainingShare": 0.12, "trainAggressor": false, "overfitting": null,
+     "toLabel": 88, "toAcquire": 0, "labelProblem": null,
+     "heldOutRepeat": null,
+     "overRepresented": ["time_of_day=night 61% vs 18%"],
+     "severity": 3, "rootCause": "Data gap", "lever": "more data",
+     "fixability": "Fix with data", "rank": 1, "covers": ["insight-7"],
+     "noCardWhy": null}
+  ]
+}
+```
+
+`card` is `full`, `short` or `none`; `noCardWhy` is the Notes line for an
+insight without a card; `covers` lists the insights a card stands for (Step
+5, one cause). `heldOutRepeat` is set for a training aggressor a held-out
+run found again (Step 5): `{"insight": "insight-21", "sharedValidation":
+250, "heldOutSize": 273, "verdict": "alike" | "different" | "unclear",
+"hypothesis": "one line"}`. `statusAtPublish` is each insight's status from
+`tl_get_insights` right after publishing: the fixing skill counts as picked
+only what the user approved after that.
+
 **Hand the report over.** First run
 `python3 scripts/tl_api.py open-report <link>` with the `link`
 tl_publish_report returned. On a local machine with a desktop (macOS, or
@@ -628,7 +781,9 @@ bullet lists:
    address), tell the user to replace it with the address they use to reach
    this machine. On any other `not opened:`, ask the user to open the link.
 2. The ask, verbatim: "Review the findings and press **Acknowledge** on each
-   one you agree with; it is saved in Tensorleap."
+   one you want to work on; it is saved in Tensorleap." On a Free Tier
+   server: "Review the findings and press **Acknowledge** on each one you
+   agree with; it is saved in Tensorleap."
 3. How to pass it on: "**Export HTML** in the report saves a copy to send to
    someone without access."
 
@@ -644,6 +799,22 @@ IN the report; the session message just hands it over. Anything discovered
 along the way that isn't part of the analysis (e.g. a suspected data or
 server irregularity) goes in the companion's Notes, not the closing
 message.
+**Then one round of questions, after the closing message.** The report
+itself asks nothing; this round comes after it, as multiple choice (the
+`AskUserQuestion` tool where it exists, otherwise numbered options), your
+recommendation first:
+
+- **A goal.** "Should I tune this analysis to a specific metric or goal
+  (for example, more precision)?" An answer re-ranks the findings in
+  `fixing.json`; a new report only if the user asks for one.
+- **Slices that did not fit the hour** (Step 3), one option each, in this
+  form: "I see an interesting direction: splitting by <field> to search for
+  failures there. It will take about <H> hours. Should I run it?"
+- **What to fix** (not on a Free Tier server): "Press **Acknowledge** on the
+  findings you want to work on, or tell me which (\"fix #3 and #5\"), and I
+  will plan the fix." The fixing skill (`tensorleap-aggressor-fixing`) takes
+  it from there.
+
 Then answer follow-up questions from the analysis you already did, the
 conversational depth is for when the user asks, never volunteered up front.
 
@@ -651,4 +822,4 @@ conversational depth is for when the user asks, never volunteered up front.
 the published link, where `report.md` is, the ask to acknowledge the
 findings the user agrees with, and how to save a copy to pass on; plus one
 code block with the `tunnel:` command when the script printed it. No bullet
-lists, findings or extra sections.**
+lists, findings or extra sections. The round of questions follows it.**
