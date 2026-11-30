@@ -97,7 +97,7 @@ run (or in `tl_check.py` output) to its row, apply the fix, then re-run.
 |---|---|
 | `prediction_types … but got …` | Pass `List[PredictionTypeHandler]` to the decorator. |
 | `prediction_types at position … must be of type PredictionTypeHandler` | Fix that list element. |
-| `Supported models are Keras and onnxruntime only …` | Return a Keras model or ONNX `InferenceSession`. |
+| `Supported models are Keras and onnxruntime only …` | Return an ONNX `InferenceSession` (the platform runs ONNX only). |
 | `number of declared prediction types(…) != number of model outputs(…)` | Fix declarations or the model (fires on first invocation). |
 | `Missing required input(s): […]` | Supply every required ONNX input name. |
 | Batch-truth check fails (a batch of 2 raises, e.g. `Cannot split using values in 'split' attribute`, or differs from each sample run alone) | The export froze the batch at trace time — often a Python loop over the batch unrolled into `x[0]`. Fix the export so the batch flows through tensor ops, or re-export with a static batch of 1 and push with `-b 1`. See `authoring-order.md` Step 3. |
@@ -182,3 +182,12 @@ finally:
 | Signal | Fix |
 |---|---|
 | `Please remove the metadata_type on leap_binder.set_metadata …` | Stop using `leap_binder.set_*` as the authoring API; use decorators. |
+
+## Push (models made for the platform before it became ONNX-only)
+
+| Signal | Fix |
+|---|---|
+| `Only ONNX models are supported. Export your model to ONNX and push again.` | The pushed model is Keras / SavedModel. Export it to ONNX: `migrate-to-onnx.md` A. |
+| `--transform-input is not supported: Tensorleap now runs your ONNX model as exported. …` | Drop the flag and keep the old layouts with a wrapped model (`migrate-to-onnx.md` B1), or move the integration to the exported layouts (B2). |
+| `Custom layers are ignored for ONNX models` (push log warning) | Remove the custom layer registration: `migrate-to-onnx.md` C. |
+| A version pushed before the upgrade fails to evaluate | Old versions aren't converted. Migrate if needed (`migrate-to-onnx.md`) and push a new version. |
