@@ -54,10 +54,11 @@ update, ask before running the printed command. When it says the Tensorleap
 plugins moved (Claude Code), the user should run `/reload-plugins` and ask
 again; continue with the installed version meanwhile.
 
-Then run `bash .tensorleap/scripts/compat_check.sh 2`. A `WARNING:` line means
+Then run `bash .tensorleap/scripts/compat_check.sh 3`. A `WARNING:` line means
 this skill needs a newer Tensorleap server than the user has: tell the user
 what it says, then continue. On such a server the analysis and `report.md`
-still work, and the report cannot be published (Step 6).
+still work, but the slice runs (Step 3) may fail, and below level 2 the
+report cannot be published (Step 6).
 
 Then call `tl_status`. **If the Tensorleap tools aren't available** (none, or
 only `tl_status`), now or later in this chat, tell the user first and give them

@@ -9,7 +9,7 @@ description: Turn Tensorleap insights on a user's model into a short, approved p
 
 | # | Step | User |
 |---|---|---|
-| 0 | Preflight: the leap CLI is the latest | upgrades if asked |
+| 0 | Preflight: skill files and server level | |
 | 1 | Read: the analysis and the user's picks | picked in the report |
 | 2 | Check the scoring | |
 | 3 | Intake: one round of questions | answers |
@@ -56,29 +56,20 @@ platform. Internal terms never reach the user.
 
 ## 0. Preflight
 
-The Tensorleap tools reach you through the leap CLI (`leap mcp`), so the CLI
-must be the latest release.
-
-1. Compare the installed CLI with the latest release:
-   `leap --version` and
-   `curl -s https://api.github.com/repos/tensorleap/leap-cli/releases/latest | grep -m1 '"tag_name"'`.
-   - `leap` missing: tell the user to install it
-     (`curl -s https://raw.githubusercontent.com/tensorleap/leap-cli/master/install.sh | bash`),
-     then restart their assistant so it loads the Tensorleap tools. Stop.
-   - Older than the latest: tell the user which version they have and which
-     is the latest, and ask them to upgrade (`leap cli upgrade` prints the
-     command), then restart their assistant. Below v0.0.163 there is no
-     `leap mcp` at all: stop. Otherwise continue on the installed version
-     if they prefer, and say that some tools may be missing.
-   - The latest release can't be read (offline): say so and continue.
-2. Run `bash scripts/self_update.sh`. Exit 0: nothing to do. Exit 10:
+1. Run `bash scripts/self_update.sh`. Exit 0: nothing to do. Exit 10:
    the skill's files were just refreshed; re-read this file and start over.
    Relay any `NOTE:` line to the user.
+2. Run `bash scripts/compat_check.sh 3`. A `WARNING:` line means
+   this skill needs a newer Tensorleap server than the user has: tell the
+   user what it says, then continue.
 
 ## 1. Read
 
 1. The user's model version on Tensorleap (`tl_status`, `tl_list_projects`,
    `tl_list_versions`).
+   **Free Tier: stop.** If `tl_status` shows a Free Tier license, fixing is
+   not part of it: say so in one sentence and stop, before reading anything
+   else.
 2. The analysis export, `tensorleap-analysis/<version>/`, and its
    `fixing.json`: every insight with the analysis's checks, drop reasons,
    lever, fixability and rank. If either is missing (no analysis yet, or one
@@ -96,16 +87,17 @@ must be the latest release.
    the rank.
 4. The platform directly, for what the export does not answer: `tl_query`,
    `tl_list_samples`, `tl_view_samples`, `tl_get_integration_code`.
-5. The lessons in `reference/lessons/`, if any are installed. They are hints
-   with a stated strength, never rules.
+5. The lessons: the ones that ship with this skill in
+   `reference/lessons/`, and the user's own in
+   `<data dir>/fixing-lessons/` (section 9), if any. They are hints with a
+   stated strength, never rules.
 6. What an evaluation costs: the duration of the user's evaluation job
    (`tl_list_jobs`). Over about half a day is expensive. This decides how
    hard you work to avoid a re-evaluation (section 2) and when you stop
    (section 8).
 
-**Free Tier: stop.** If `tl_status` shows a Free Tier license, fixing is not
-part of it: say so in one sentence and stop. If AI access is turned off for
-something you need, say what is missing and never rebuild it another way.
+If AI access is turned off for something you need, say what is missing and
+never rebuild it another way.
 
 ## 2. Check the scoring
 
@@ -312,10 +304,14 @@ Every decision is made on validation. At the end only, and only if the
 user agrees, report the test KPI once as a final check; nothing is
 decided on it.
 
-Then write one lesson file in `reference/lessons/`, in the format its README
-gives. Keep it anonymous: no user name, data, sample ids or file paths;
-describe the task, the data type and what worked. Save it and leave it; it
-will be sent to Tensorleap once that path exists.
+Then write one lesson file in `<data dir>/fixing-lessons/`, in the format
+`reference/lessons/README.md` gives. The data dir is `data_dir` in
+`~/.config/tensorleap/config.yaml`, or `/var/lib/tensorleap/standalone` when
+that key is absent; it outlives skill updates, which replace
+`reference`. If the data dir does not exist on this machine, skip the
+lesson and say so. Keep it anonymous: no user name, data, sample ids or file
+paths; describe the task, the data type and what worked. Save it and leave
+it; it will be sent to Tensorleap once that path exists.
 
 ## Reference A: Levers, in order
 
