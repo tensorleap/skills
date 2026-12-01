@@ -13,7 +13,7 @@ description: >
   and when the fix needs a new Tensorleap release, sets up the workaround and
   writes a redacted support report for Tensorleap.
 group: tensorleap
-version: 0.1.2
+version: 0.1.3
 globs: []
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
