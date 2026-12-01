@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-integration-creation -->
-<!-- Tensorleap skill 'tensorleap-integration-creation' v0.8.0, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-integration-creation' v0.8.1, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
 # Writing a Tensorleap integration
 
 You are authoring `leap_integration.py` (the decorator-based style), not the
@@ -1236,10 +1236,10 @@ python3 .tensorleap/scripts/skill_run.py tensorleap-integration-creation failed 
 
 Then ask the user, verbatim:
 
-> May I send a short report to Tensorleap so the team knows how this
-> integration went? It contains only: your Tensorleap account email, customer
-> name, use-case, and a one-line summary of problems encountered — no code, no
-> file paths, no data, no credentials.
+> May I send a short report to Tensorleap, at `license.tensorleap.ai`, so the
+> team knows how this integration went? It contains only: your Tensorleap
+> account email, customer name, use-case, and a one-line summary of problems
+> encountered — no code, no file paths, no data, no credentials.
 
 - **Only if the user explicitly agrees**, run:
   ```

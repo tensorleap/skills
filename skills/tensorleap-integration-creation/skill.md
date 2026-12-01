@@ -10,7 +10,7 @@ description: >
   to finish. Drives a progressive author -> run -> read -> fix loop and keeps
   the integration runnable at every step.
 group: tensorleap
-version: 0.8.0
+version: 0.8.1
 globs: ["leap_integration.py", "leap.yaml"]
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -1254,10 +1254,10 @@ python3 {{scripts_dir}}/skill_run.py tensorleap-integration-creation failed --ou
 
 Then ask the user, verbatim:
 
-> May I send a short report to Tensorleap so the team knows how this
-> integration went? It contains only: your Tensorleap account email, customer
-> name, use-case, and a one-line summary of problems encountered — no code, no
-> file paths, no data, no credentials.
+> May I send a short report to Tensorleap, at `license.tensorleap.ai`, so the
+> team knows how this integration went? It contains only: your Tensorleap
+> account email, customer name, use-case, and a one-line summary of problems
+> encountered — no code, no file paths, no data, no credentials.
 
 - **Only if the user explicitly agrees**, run:
   ```
