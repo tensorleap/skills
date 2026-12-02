@@ -119,8 +119,9 @@ and ends with the last card. Notes live in `report.md` alone (item 6).
    the ordering below must actually hold.
 5. **One group per type present**, in the panel's order, with a `count`
    badge and a one-line `meaning` (table below). Inside, one **card** per
-   finding (anatomy below), ordered by severity and, within a severity, by
-   the number of affected samples (descending).
+   finding (anatomy below), ordered by severity and, within a severity,
+   the more fixable first (skill Step 6), then the number of affected
+   samples (descending).
 6. **Notes, in `report.md` only, never in the report.** The report ends
    with the last card; the markdown companion closes with a `## Notes`
    section. Short and terse, a few one-line bullets, no paragraphs.
@@ -132,8 +133,9 @@ and ends with the last card. Notes live in `report.md` alone (item 6).
    stories above, a candidate for archiving in the panel"), an insight
    holding too few samples to generalize from, or one that repeats a carded
    insight's samples (`overlaps` in the digest names the shared count, say
-   which card it duplicates), or an insight past the 6-card cap (skill
-   Step 6). Every insight in the run is either a card or a Notes line,
+   which card it duplicates), an insight another card stands for (same
+   cause, skill Step 5; name that card), or an insight past the card limit
+   (skill Step 6). Every insight in the run is either a card or a Notes line,
    nothing is silently dropped. Plus, when
    relevant: visualizations the platform has not rendered yet, phrased as
    on-demand behavior (never as an error); a view that failed to render,
@@ -163,8 +165,10 @@ one Notes line.
 
 ## Anatomy of a card (in order)
 
-**One insight = one card = one failing population.** Never merge insights
-into a combined card. When two insights resemble each other, apply the
+**One card = one failing population.** A card's `id` names one insight.
+When several insights share one cause, the clearest one's card stands for
+them and its analysis says so (skill Step 5); never combine two populations
+in one card. When two insights resemble each other, apply the
 playbook's "One failing population per insight" rule: differentiate (each
 card stands on its measured difference, as content, never as commentary on
 the report's structure) or keep only the clearer one. An insight that fails
@@ -197,7 +201,10 @@ chip, never restate severity in `chips`. Card content, in render order:
    number. Beside it go the three cells of the findings table: `shortTitle`
    (the title, compressed), `sampleCount` ("314") and `firstAction` (the
    first "Do next" item in a few words).
-2. **Chips** (`chips`): sample count, key metric, latent space. The count
+2. **Chips** (`chips`): sample count, key metric, latent space, and last
+   the fixability chip (skill Step 5: `Quick fix`, `Fix with data`,
+   `Fix with training` or `Hard to fix`; none on a Free Tier server). A
+   short card (skill Step 6) has the same chips. The count
    chip is `population.samples`, and every other number on the card
    (composition, contrast, action items) describes that same set. The key
    metric is one that tells the group from all data: when the group is

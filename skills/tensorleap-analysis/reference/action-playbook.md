@@ -64,9 +64,12 @@ a metadata population wider than the cluster itself.
   comparison over the metadata).
 
 **1. Can more data solve it?** Applies when the failing group is NOT dominated
-by training data: train-sample share < 40% of the group, or the group's
+by training data: its training share is not clearly above the training share
+of all labeled data (a group 75% training in data that is 75% training is not
+dominated; one 95% training in data that is 60% training is), or the group's
 training samples are < 5% of all training data (`is_train_aggressor`,
 `cluster_extended_stats`, and the per-state breakdown in `samples.csv`).
+Name both shares when you decide.
 If there are no (or a distinct minority of) test/val samples in the group,
 also recommend rebalancing the splits.
 
