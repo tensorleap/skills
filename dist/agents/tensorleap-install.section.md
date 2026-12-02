@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-install -->
-<!-- Tensorleap skill 'tensorleap-install' v0.1.12, generated from skills/tensorleap-install/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-install' v0.1.13, generated from skills/tensorleap-install/skill.md; do not edit here. -->
 # Install Tensorleap
 
 `leap server install` creates a single-node k3d Kubernetes cluster inside Docker, then installs
@@ -34,6 +34,10 @@ Hard rules:
   virtualenv first — active Python environments have broken the installer. (This applies to
   the installer only — the CLI installs fine inside a virtualenv, and conda is a perfectly
   good home for the user's *integration* code environment.)
+- **Install as the account that ran `leap mcp config`.** A license given to
+  `leap mcp config --license-token` is saved in that account's leap config, and
+  `leap server install` applies it only when the same account runs it. Started as another user
+  (`sudo -u …`, a different login) it finds no license and installs without one.
 - **Relay leap's next steps.** When a `leap` command ends with a next-step paragraph (it starts
   `Next,`, `Then,` or `When the evaluation finishes,`) or a license activation line, show that
   text to the user word for word: it is written for them, and the CLI prints each one only once.
@@ -591,6 +595,9 @@ Until the image phase finishes there is no cluster yet, so this correctly answer
    Tensorleap then unlocks by itself. The installer says so ("Press Activate my license in the
    email we sent to <email>…"); relay that line, not the key. Applying the key from that email
    (Manage License, `leap auth license -t`) is only the fallback when the button doesn't work.
+   An install that ends with "Tensorleap was installed without a license" has none yet: get
+   the user's token (a Free Tier sign-up's is on their sign-up page and in the email) and apply
+   it with `leap auth license -t <token>` before they register, so its email becomes the admin.
    On the first visit the UI opens Keycloak's registration form with that email locked; the
    user only sets a password.
 5. CLI auth: **sign the CLI in yourself**, but **don't start the sign-in here: the user

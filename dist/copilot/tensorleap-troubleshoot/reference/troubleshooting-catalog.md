@@ -153,24 +153,36 @@ dashboard state in the browser's local storage, which some browser policies clea
 **Fix:** upgrade the server (`tensorleap-install`). Report it with the network path (VPN, SSH
 tunnel, SSM) if it continues on a current server.
 
-### L6. "License expired. Please run "leap auth license" to continue."
-**Confirm:** pushes and new runs fail with this message (HTTP 403); Population Exploration and
-Fetch Similar still work on results already computed. `leap auth whoami` shows the license's
-expiry (compare it with today) and the signed-in account.
-**Cause:** the license period ended. It counts from the day the token was *issued*, not
-applied, so a fresh airgapped install can show only a few days left.
-**Fix:** ask Tensorleap for a new token and apply it: MANAGE LICENSE, or
-`leap auth license -t <token>` (or `-f <file>`, the usual way to carry it to an airgapped
-server). A token issued to an email domain applies only while signed in with an account at that
-domain: check the account `whoami` shows first. Then resume what the expiry stopped:
-**Continue Evaluate** in the version's menu (not across an upgrade: F11).
+### L6. "License expired. …" on a push or a run
+**Confirm:** pushes and new runs fail with a message that starts "License expired." (HTTP 403;
+the rest of it differs between server versions); Population Exploration and Fetch Similar still
+work on results already computed. `leap auth whoami` shows the license's type and expiry
+(compare it with today) and the signed-in account.
+**Cause:** one of two.
+- *No license token was ever applied:* `whoami` shows `License: trial` with an expiry on the day
+  the first account was created. The server was installed without `--license-token`, so the
+  first registration started a trial that ended at once. Common after a Free Tier sign-up.
+- *The license period ended.* It counts from the day the token was *issued*, not applied, so a
+  fresh airgapped install can show only a few days left.
+
+**Fix:** apply a token: MANAGE LICENSE, or `leap auth license -t <token>` (or `-f <file>`, the
+usual way to carry it to an airgapped server). With no token ever applied, it is the token from
+the user's Free Tier sign-up page or email (no sign-up yet:
+https://www.tensorleap.ai/get-started/); the license then waits for activation → L7. Pressing
+**Activate my license** before the token is applied changes nothing on this server. When the
+period ended, ask Tensorleap for a new token. A token issued to an email domain applies only
+while signed in with an account at that domain: check the account `whoami` shows first. Then
+resume what the expiry stopped: **Continue Evaluate** in the version's menu (not across an
+upgrade: F11).
 A new token applied but the days remaining don't change: a bug of servers before 1.6.100;
 upgrade (`tensorleap-install`).
 
 ### L7. "You have yet to activate your Tensorleap license…", or an "Activate your license" screen
 **Cause:** a Free Tier sign-up whose license isn't activated yet. **Fix:** press **Activate my
 license** in the sign-up email; the server unlocks by itself. Only if that button fails, apply
-the key from the same email (MANAGE LICENSE or `leap auth license -t <key>`).
+the key from the same email (MANAGE LICENSE or `leap auth license -t <key>`). The key is
+issued to the sign-up email's domain: on a server whose account uses another domain neither the
+button nor the key unlocks it (`leap auth whoami` shows the account), and that needs Tensorleap.
 
 ### L8. A 403 with `LICENSE_LIMIT`, or a Free Tier "Contact us" dialog
 **Cause:** a Free Tier limit: one project, Evaluate on at most 5,000 samples, or a push from a
