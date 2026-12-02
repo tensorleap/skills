@@ -37,10 +37,16 @@ Hard rules:
   virtualenv first — active Python environments have broken the installer. (This applies to
   the installer only — the CLI installs fine inside a virtualenv, and conda is a perfectly
   good home for the user's *integration* code environment.)
-- **Install as the account that ran `leap mcp config`.** A license given to
-  `leap mcp config --license-token` is saved in that account's leap config, and
-  `leap server install` applies it only when the same account runs it. Started as another user
-  (`sudo -u …`, a different login) it finds no license and installs without one.
+- **The saved license follows the install to another OS account; never ask for the token.**
+  `leap mcp config --license-token` saves the license for the account that ran it and shares a
+  copy with the other accounts on this machine, so `leap server install` finds it from any of
+  them and says so: `Using the Tensorleap license that OS account <name> saved on this machine`.
+  When the install has to move to another account (the one that owns the data, or that has
+  sudo), give the same `leap server install …` command and tell the user their license comes
+  along. Don't ask them to paste the token, don't print it, and don't read the license files
+  yourself. If the install still ends with "Tensorleap was installed without a license", run
+  `leap auth license` with no flags: it applies the saved license, and refuses when the server
+  already works under one. Ask for the token only when that command says there is none.
 - **Relay leap's next steps.** When a `leap` command ends with a next-step paragraph (it starts
   `Next,`, `Then,` or `When the evaluation finishes,`) or a license activation line, show that
   text to the user word for word: it is written for them, and the CLI prints each one only once.
@@ -598,9 +604,12 @@ Until the image phase finishes there is no cluster yet, so this correctly answer
    Tensorleap then unlocks by itself. The installer says so ("Press Activate my license in the
    email we sent to <email>…"); relay that line, not the key. Applying the key from that email
    (Manage License, `leap auth license -t`) is only the fallback when the button doesn't work.
-   An install that ends with "Tensorleap was installed without a license" has none yet: get
-   the user's token (a Free Tier sign-up's is on their sign-up page and in the email) and apply
-   it with `leap auth license -t <token>` before they register, so its email becomes the admin.
+   An install that ends with "Tensorleap was installed without a license" has none yet: before
+   they register, run `leap auth license` with no flags, which applies the license
+   `leap mcp config` saved on this machine, so its email becomes the admin. For a server on
+   another machine, sign in to it first (`leap auth login`). Only when that command reports no
+   saved license, get the user's token (a Free Tier sign-up's is on their sign-up page and in
+   the email) and apply it with `leap auth license -t <token>`.
    On the first visit the UI opens Keycloak's registration form with that email locked; the
    user only sets a password.
 5. CLI auth: **sign the CLI in yourself**, but **don't start the sign-in here: the user
