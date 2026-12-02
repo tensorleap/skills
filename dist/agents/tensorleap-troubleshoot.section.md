@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-troubleshoot -->
-<!-- Tensorleap skill 'tensorleap-troubleshoot' v0.1.3, generated from skills/tensorleap-troubleshoot/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-troubleshoot' v0.1.4, generated from skills/tensorleap-troubleshoot/skill.md; do not edit here. -->
 # Troubleshoot a Tensorleap server
 
 The user's Tensorleap platform stopped them from working. They are usually not a Tensorleap
