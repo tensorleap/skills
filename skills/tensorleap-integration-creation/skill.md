@@ -10,7 +10,7 @@ description: >
   to finish. Drives a progressive author -> run -> read -> fix loop and keeps
   the integration runnable at every step.
 group: tensorleap
-version: 0.8.1
+version: 0.8.2
 globs: ["leap_integration.py", "leap.yaml"]
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -985,8 +985,10 @@ refused → wait a minute and rerun it. If they have no such email and more than
    together), a limited number of projects, no dataset curation or sample
    analysis, and no foundation latent spaces — tell the user once and apply
    step 4's cap; if a `foundation=` is in the integration, remove it before the
-   push. No `License:` line
-   (older CLI or server) → assume no limit.
+   push. **`none active`** means the server has no license: the push goes
+   through, into the server's one project, and no Evaluate starts. Push anyway,
+   so the integration is accepted, and follow **`NO_EVAL`** in step 6. No
+   `License:` line (older CLI or server) → assume no limit.
 2. **Project** — the workspace must point at a project (a `projectId` in
    `leap.yaml`). If `leap projects info` says "No project configured," run
    `leap projects create <name>` and set its id in `leap.yaml`. If create fails
@@ -1130,7 +1132,15 @@ refused → wait a minute and rerun it. If they have no such email and more than
      here are typically platform-only conditions the local test can't see — the
      data-root/volume switch, `AUTH_SECRET` not injected, a missing `include`, or a
      dependency absent from `requirements.txt`.
-   - **`NO_EVAL`** → the push finished but no Evaluate was started. If the printed
+   - **`NO_EVAL`** → the push finished but no Evaluate was started. If
+     `push.log` says the server has no active license, do not re-push yet: run
+     `leap auth license` with no flags, which applies the license
+     `leap mcp config` saved on this machine. If it reports none, tell the user
+     the integration is pushed and the evaluation needs their license token
+     (`leap auth license -t <token>` or MANAGE LICENSE; a Free Tier token is on
+     their sign-up page and in the email), and end your turn. Once a license is
+     applied, re-push with `-o <version> --eval` (a Free Tier license may first
+     need **License not activated** above). If the printed
      report names `LICENSE_LIMIT` / Free Tier, the dataset is over the license's
      sample cap: apply step 4's cap and re-push with `-o <version> --eval` — a
      license limit, not an integration bug. Otherwise re-push with
