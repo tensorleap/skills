@@ -12,7 +12,7 @@ description: >
   each action's setup in the data dir's install-notes.md so later upgrades and
   reinstalls reuse that context.
 group: tensorleap
-version: 0.1.14
+version: 0.1.15
 globs: []
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -370,7 +370,9 @@ when `leap` is not found, install it:
 curl -s https://raw.githubusercontent.com/tensorleap/leap-cli/master/install.sh | bash
 ```
 
-- No sudo available: `curl -s ... | BIN_DIR=~/bin USE_SUDO=false bash -s -- --no-sudo` — or
+- No sudo available (the script's sudo step fails and it prints this same command):
+  `curl -sL https://raw.githubusercontent.com/tensorleap/leap-cli/master/install.sh | BIN_DIR=~/.local/bin bash -s -- --no-sudo`,
+  then put `~/.local/bin` on `PATH` with the `export` line the script prints. Or
   download the binary directly from leap-cli GitHub releases, `chmod +x`, put it on `PATH`.
 - Pin a version: prefix with `TAG=v<x.y.z>`.
 - Server installs run on Linux/macOS (Windows → WSL2). On a shared server, each user installs
@@ -481,6 +483,15 @@ openssl verify -CAfile chain.pem cert.pem                   # chain validates (i
 - **Never invent or assume a host path.** Confirm each one exists (`ls -d <path>`) before it
   goes on the command line: a mount pointing at a non-existent or misspelled path is the
   empty-folder trap, and it is sticky (changing it later needs a reinstall).
+- **The account that runs the install must be able to read each path.** Check before you
+  compose the command: `ls <path>` as that account. On a shared server the data often sits in
+  another account's home folder (mode 750 on Ubuntu), and the installer checks `-v` folders as
+  the account that runs it, so Docker running as root does not help: the install stops on that
+  folder (catalog #7d). When the account can't read it, run the same install command from the
+  account that can — the saved license follows (hard rules), and the integration has to read
+  that data too. Second choice: the user asks the folder's owner for access. **Never suggest
+  changing permissions on a shared data folder** (`chmod`, `chown`, `setfacl`): other people's
+  access to it is not yours or the user's to widen.
 - **De-duplicate the list** and don't re-add a path that's already mounted — a repeated path
   fails the install at cluster creation with `Duplicate mount point`, after the entire pull
   phase (catalog #43b).
