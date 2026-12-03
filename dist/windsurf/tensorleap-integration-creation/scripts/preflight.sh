@@ -90,7 +90,8 @@ if [[ -z "${TL_SKILL_NO_UPDATE:-}" && -f "$(dirname "$0")/self_update.sh" ]]; th
 fi
 
 # Skills level this skill needs from the server (see compat_check.sh).
-TL_CLI="$TL_CLI" bash "$(dirname "$0")/compat_check.sh" 0
+# 4: an evaluation stores GlobalKpiElement rows (the Global KPIs line below).
+TL_CLI="$TL_CLI" bash "$(dirname "$0")/compat_check.sh" 4
 
 # Record the run's start (one skill_run event with the leap CLI's device/user id; TL_DISABLE_ANALYTICS=1 turns it off).
 record_start() { python3 "$(dirname "$0")/skill_run.py" tensorleap-integration-creation started --exit-code "$1" >/dev/null 2>&1 || true; }
@@ -106,6 +107,19 @@ if ! command -v "$TL_CLI" >/dev/null 2>&1; then
   blocked
 fi
 pass "CLI present" "$(command -v "$TL_CLI")"
+
+# 1b. Global KPIs support (informational, never blocks) ----------------------
+#     Read from the API, so it is printed for a local and a remote server; an
+#     unreadable level counts as unsupported.
+GLOBAL_KPIS_MIN_LEVEL=4
+SRV_LEVEL="$("$TL_CLI" version -o json 2>/dev/null | grep -o '"serverLevel":[^,}]*' | head -1 | cut -d: -f2 | tr -d ' ')"
+if [[ ! "$SRV_LEVEL" =~ ^[0-9]+$ ]]; then
+  pass "Global KPIs" "DISABLED (server skills level unknown) — add no GlobalKpiElement KPI"
+elif (( SRV_LEVEL < GLOBAL_KPIS_MIN_LEVEL )); then
+  pass "Global KPIs" "DISABLED (server skills level $SRV_LEVEL < $GLOBAL_KPIS_MIN_LEVEL) — add no GlobalKpiElement KPI"
+else
+  pass "Global KPIs" "ENABLED (server skills level $SRV_LEVEL)"
+fi
 
 # 2. Topology (the API URL from whoami decides which server the CLI talks to) --
 #    A local install may exist yet the CLI point at a remote server — whoami wins.

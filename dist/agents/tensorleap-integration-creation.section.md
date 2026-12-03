@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-integration-creation -->
-<!-- Tensorleap skill 'tensorleap-integration-creation' v0.8.2, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-integration-creation' v0.9.0, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
 # Writing a Tensorleap integration
 
 You are authoring `leap_integration.py` (the decorator-based style), not the
@@ -384,6 +384,13 @@ whole instance surface — no element-instance preprocess, instance encoders,
 instance metrics, or instance custom latent space. Preflight checks only the
 server release; the local env must separately have `code-loader` **≥ 1.0.206**
 (the version a 1.6.75 server pins) — pin it in the project env.
+
+**Global KPIs gate.** A KPI returned as `GlobalKpiElement` rows (see **KPIs**
+under Optional surfaces) needs a server at skills level **≥ 4**. Preflight
+prints a `Global KPIs` line from `leap version -o json` (`serverLevel`), for a
+local and a remote server alike; an unknown level = DISABLED. When DISABLED,
+add no `GlobalKpiElement` key. Preflight checks only the server; the local env
+must separately have `code-loader` **≥ 1.0.223** — pin it in the project env.
 
 ## Data delivery (how the dataset reaches the code)
 
@@ -880,13 +887,14 @@ Add these one at a time, running after each:
        per-sample correctness for accuracy (top-k accuracy alike), the absolute
        error for MAE (the squared error for MSE), a per-sample hit for a hit rate
        (e.g. a prediction within the customer's tolerance), an image's IoU when
-       they report the mean IoU over images. A KPI computed from dataset totals
-       or a ranking (mAP, F1, AUC, precision or recall over the whole set, an
-       mIoU accumulated over the dataset) is not a mean of per-sample values:
-       never fake it with a per-sample stand-in under its name. Tell the user it
-       can't be a KPI field and why, and log it in `integration-report.md`.
-       RMSE is the square root of a mean: add `mse` and tell the user the
-       comparison shows MSE, whose square root is their RMSE.
+       they report the mean IoU over images. RMSE is the square root of a mean:
+       add `mse` and tell the user the comparison shows MSE, whose square root
+       is their RMSE. A KPI computed from dataset totals (precision, recall or
+       F1 over the whole set, an IoU accumulated over the dataset) is not a mean
+       of per-sample values: never fake it with a per-sample stand-in under its
+       name. It is a **global KPI**, below. A KPI that comes from a ranking
+       (mAP, AUC) is neither: tell the user it can't be a KPI field and why, and
+       log it in `integration-report.md`.
     2. **Its own direction.** `direction` names every key:
        `MetricDirection.Upward` when higher is better (accuracy),
        `MetricDirection.Downward` when lower is better (MAE, MSE, error rate).
@@ -894,6 +902,44 @@ Add these one at a time, running after each:
        left out of `direction` defaults to `Downward`.
     3. **`NaN` where there is nothing to measure** (Metrics rule 3 above),
        never `0` or `1` as a stand-in.
+  **Global KPIs** — only when the Global KPIs gate (Preflight gate) says
+  ENABLED and the env has code-loader ≥ 1.0.223; otherwise tell the user the KPI
+  can't be a field on this server yet, and log it in `integration-report.md`.
+  A KPI that is a ratio of two sums over the dataset is a key whose value is,
+  for each sample, a list of `GlobalKpiElement(label, numerator, denominator)`:
+  the sample's part of both sums, for each label it touches. The KPI on any
+  set of samples is `sum(numerator) / sum(denominator)` per label, and the
+  comparison shows the mean over labels.
+  ```python
+  from code_loader.contract.datasetclasses import GlobalKpiElement
+
+  @tensorleap_custom_metric(
+      "kpi",
+      direction={"accuracy": MetricDirection.Upward, "recall": MetricDirection.Upward},
+      compute_insights={"accuracy": False, "recall": False})
+  def kpi(pred: np.ndarray, gt: np.ndarray):
+      p, t = np.argmax(pred, axis=-1), np.argmax(gt, axis=-1)
+      return {"accuracy": (p == t).astype(np.float32),
+              "recall": [[GlobalKpiElement(CLASSES[ti], float(pi == ti), 1.0)]
+                         for pi, ti in zip(p, t)]}                # -> kpi_recall
+  ```
+    - **Rows.** With true class `t`, predicted class `p`, and `hit` = `1.0`
+      when they match, else `0.0`: recall is `(t, hit, 1)`; precision is
+      `(p, hit, 1)`; F1 is `(t, 2, 2)` on a hit, and `(t, 0, 1)` plus
+      `(p, 0, 1)` on a miss. A dataset IoU is, for
+      each class in the image's ground truth or prediction, `(class,
+      intersection pixels, union pixels)`. Detection recall is `(class, matched
+      GT boxes, GT boxes)` at the customer's thresholds, and precision
+      `(class, matched predictions, predictions)`.
+    - **Labels are class names** (`str`, never an index), and they decide the
+      average. One label per class gives the mean over classes (macro). When
+      the customer reports the pooled number (micro), give every row the same
+      label, e.g. `"all"`. An average weighted by class size (sklearn's
+      `weighted avg` F1) is not a ratio of sums: leave it out, as for a ranking.
+    - A sample returns rows only for the labels it touches, and an empty list
+      when it touches none. Never `NaN`, and never a row that stands for
+      nothing.
+    - The key still takes its entry in `direction` and `compute_insights`.
   KPIs are overall metrics only: turn their insights off so they never drive
   failure modes or other insights. Like `direction`, `compute_insights` names
   every key; a plain `False` on a metric that returns a dict fails on
