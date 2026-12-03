@@ -246,6 +246,40 @@ must keep running, install with `--port <free>` (and/or `--registry-port <free>`
 is sticky, so changing it later forces a reinstall; use it consistently in tunnels and the
 `leap auth` URL afterwards.
 
+### 13d. ARM Linux (NVIDIA DGX Spark): cluster dies seconds after creation
+```
+Failed to start server k3d-tensorleap-server-0: Node k3d-tensorleap-server-0 failed to get ready:
+error waiting for log line `k3s is up and running` ... stopped returning log lines:
+node k3d-tensorleap-server-0 is running=true in status=running
+Cluster creation FAILED, all changes have been rolled back!
+```
+On an aarch64 Linux host (`uname -m`; DGX Spark kernels end in `-nvidia`) the node container
+crashes a few seconds after it starts, Docker restarts it, and k3d reports the lines it was
+waiting for as stopped (the status can also read `restarting`). Seen on two DGX Sparks
+(2026-09, 2026-11), every retry identical. Cause: the node container runs an amd64 image.
+Since **1.6.118** every image of a release has an arm64 build and nothing needs amd64
+emulation, so on a current release only two things cause this:
+
+- **An amd64 node image is still cached in Docker.** Until 2026-11 the GPU node image
+  (`tensorleap/k3s:v1.26.4-k3s1-cuda-…`) was amd64 only. Docker reuses a cached image as is,
+  and `leap server uninstall --purge` does not remove it, so a machine that tried before
+  keeps failing on every release. Check: `docker image inspect --format '{{.Architecture}}'
+  <node image>` prints `amd64`, or nothing, instead of `arm64` (the preflight names the image).
+  **Fix:** `docker rmi -f <node image>`, then install again: Docker pulls the arm64 build.
+- **The server being installed is older than 1.6.118.** Some of its images are amd64 only
+  (which ones depends on the release: `web-ui` in 1.6.116; `node-server` and the zot registry
+  in 1.6.117). Without emulation they fail with `exec format error`, and an install that got
+  past cluster creation waits on `Deployment is not ready: tensorleap/tensorleap-web-ui`.
+  **Fix:** install 1.6.118 or later (no `--tag`, or a newer one). Only when an older release
+  is required: `sudo apt-get install -y qemu-user-static` first (the `tonistiigi/binfmt`
+  container also works but is lost on reboot). Emulation never carries the GPU.
+
+**GPU on a DGX Spark** also needs 1.6.118 or later: on older servers the node never reports
+`nvidia.com/gpu` (`leap server tools kubectl describe node`), because the GPU's unified memory
+makes the older NVIDIA device plugin exit. The arm64 engine image is built on CUDA 13, so the
+host needs NVIDIA driver 580 or newer, and the user's own model needs ARM CUDA wheels for the
+GB10 (PyTorch cu128/cu130), or it runs on CPU.
+
 ### 14. "network <id> not found"
 `docker network prune` or a Docker reset removed the k3d network.
 **Fix:** `leap server uninstall` (data survives) then reinstall.

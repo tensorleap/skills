@@ -107,6 +107,40 @@ for p in 4589 5699; do
   fi
 done
 
+ARCH="$(uname -m)"
+if [ "$(uname -s)" = "Linux" ] && { [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; }; then
+  echo "== ARM Linux host =="
+  echo "  ARM Linux ($ARCH): install Tensorleap 1.6.118 or later, the first release where every image has an arm64 build (catalog #13d)"
+  # Docker reuses a cached image as is: a node image an earlier attempt pulled as amd64 kills the cluster at creation.
+  # inspect prints arm64 when the arm64 build is cached; amd64 or (containerd image store) nothing when it is not.
+  STALE=""
+  docker ps >/dev/null 2>&1 && while read -r REF; do
+    case "$REF" in
+      *":<none>") ;;
+      k3s:*|*/k3s:*) [ "$(docker image inspect --format '{{.Architecture}}' "$REF" 2>/dev/null)" = "arm64" ] || STALE="$STALE $REF" ;;
+    esac
+  done <<EOF_IMAGES
+$(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null)
+EOF_IMAGES
+  if ! docker ps >/dev/null 2>&1; then
+    :
+  elif [ -n "$STALE" ]; then
+    fail "node image cached in docker without its arm64 build: the cluster dies seconds after creation - docker rmi -f$STALE, then install (catalog #13d)"
+  else
+    ok "no node image cached in docker without its arm64 build"
+  fi
+  # The arm64 engine image is built on CUDA 13.
+  DRV="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1)"
+  case "${DRV%%.*}" in
+    ""|*[!0-9]*) ;;
+    *) if [ "${DRV%%.*}" -lt 580 ]; then
+         warn "NVIDIA driver $DRV: the arm64 engine image needs driver 580 or newer to use the GPU (catalog #13d)"
+       else
+         ok "NVIDIA driver $DRV (580 or newer)"
+       fi ;;
+  esac
+fi
+
 echo "== GPU =="
 if [ "$(uname -s)" = "Darwin" ]; then
   ok "macOS: no GPU support - never pass GPU flags"
