@@ -12,7 +12,7 @@ description: >
   each action's setup in the data dir's install-notes.md so later upgrades and
   reinstalls reuse that context.
 group: tensorleap
-version: 0.1.15
+version: 0.1.16
 globs: []
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -59,8 +59,9 @@ Hard rules:
   copy with the other accounts on this machine, so `leap server install` finds it from any of
   them and says so: `Using the Tensorleap license that OS account <name> saved on this machine`.
   When the install has to move to another account (the one that owns the data, or that has
-  sudo), give the same `leap server install …` command and tell the user their license comes
-  along. Don't ask them to paste the token, don't print it, and don't read the license files
+  sudo), give the same `leap server install …` command and, in the same message, tell the user
+  in one sentence that their saved license comes along, so they don't go looking for the token.
+  Don't ask them to paste the token, don't print it, and don't read the license files
   yourself. If the install still ends with "Tensorleap was installed without a license", run
   `leap auth license` with no flags: it applies the saved license, and refuses when the server
   already works under one. Ask for the token only when that command says there is none.
@@ -799,9 +800,12 @@ data-dir **root**, so it survives `uninstall` and even `--purge` (only a manual
 file owned by the user who ran them, so write it directly, from this shell, even right after
 an install that added the user to the `tensorleap` group. Write the file in place (overwrite
 or append to it); don't replace it with a renamed temp file, because the data-dir root itself
-may not be writable from this shell. Only if writing still fails with `Permission denied` (a
-CLI from before this), create it once with
-`sudo install -m 664 -o "$(id -u)" /dev/null <data-dir>/install-notes.md` and write again.
+may not be writable from this shell. If writing fails with `Permission denied` because the
+install ran from another account, or added this one to the `tensorleap` group after this shell
+started, write it through the group instead: `sg tensorleap -c '<the same write command>'`.
+That needs nothing from the user. Only if that fails too (a CLI from before this), create it
+once with `sudo install -m 664 -o "$(id -u)" /dev/null <data-dir>/install-notes.md` and write
+again.
 Keep the "Current setup" section current and **append** to History — never rewrite it. Copy
 the template below **in full**, including the version, data-dir and docker data-root lines:
 those are exactly what a later upgrade needs, and they are the first thing people drop when
