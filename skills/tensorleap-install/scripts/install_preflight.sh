@@ -110,21 +110,35 @@ done
 ARCH="$(uname -m)"
 if [ "$(uname -s)" = "Linux" ] && { [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; }; then
   echo "== ARM Linux host =="
-  # node-server, web-ui and zot ship amd64 only: on ARM Linux they run under qemu (catalog #13d).
-  if [ "$(docker run --rm --platform linux/amd64 alpine:3.18.3 uname -m 2>/dev/null)" = "x86_64" ]; then
-    ok "ARM Linux ($ARCH): amd64 emulation works"
+  echo "  ARM Linux ($ARCH): install Tensorleap 1.6.118 or later, the first release where every image has an arm64 build (catalog #13d)"
+  # Docker reuses a cached image as is: a node image an earlier attempt pulled as amd64 kills the cluster at creation.
+  # inspect prints arm64 when the arm64 build is cached; amd64 or (containerd image store) nothing when it is not.
+  STALE=""
+  docker ps >/dev/null 2>&1 && while read -r REF; do
+    case "$REF" in
+      *":<none>") ;;
+      k3s:*|*/k3s:*) [ "$(docker image inspect --format '{{.Architecture}}' "$REF" 2>/dev/null)" = "arm64" ] || STALE="$STALE $REF" ;;
+    esac
+  done <<EOF_IMAGES
+$(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null)
+EOF_IMAGES
+  if ! docker ps >/dev/null 2>&1; then
+    :
+  elif [ -n "$STALE" ]; then
+    fail "node image cached in docker without its arm64 build: the cluster dies seconds after creation - docker rmi -f$STALE, then install (catalog #13d)"
   else
-    fail "ARM Linux ($ARCH): docker cannot run amd64 images - sudo apt-get install -y qemu-user-static, then re-run (catalog #13d)"
+    ok "no node image cached in docker without its arm64 build"
   fi
-  # Emulation never carries the GPU: a GPU install needs an arm64 build of the GPU node image.
-  if command -v nvidia-smi >/dev/null 2>&1; then
-    GPU_NODE_IMAGE="public.ecr.aws/tensorleap/k3s:v1.26.4-k3s1-cuda-11.8.0-ubuntu-22.04-v1"
-    if docker manifest inspect "$GPU_NODE_IMAGE" 2>/dev/null | grep -q '"arm64"'; then
-      ok "GPU node image has an arm64 build"
-    else
-      warn "GPU node image has no arm64 build (or could not be checked): a GPU install dies at cluster creation - install with --cpu, reinstall with GPUs later (catalog #13d)"
-    fi
-  fi
+  # The arm64 engine image is built on CUDA 13.
+  DRV="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1)"
+  case "${DRV%%.*}" in
+    ""|*[!0-9]*) ;;
+    *) if [ "${DRV%%.*}" -lt 580 ]; then
+         warn "NVIDIA driver $DRV: the arm64 engine image needs driver 580 or newer to use the GPU (catalog #13d)"
+       else
+         ok "NVIDIA driver $DRV (580 or newer)"
+       fi ;;
+  esac
 fi
 
 echo "== GPU =="

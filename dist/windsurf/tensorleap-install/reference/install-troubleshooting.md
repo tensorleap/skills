@@ -255,18 +255,30 @@ Cluster creation FAILED, all changes have been rolled back!
 ```
 On an aarch64 Linux host (`uname -m`; DGX Spark kernels end in `-nvidia`) the node container
 crashes a few seconds after it starts, Docker restarts it, and k3d reports the lines it was
-waiting for as stopped. Seen on two DGX Sparks (2026-09, 2026-11), every retry identical. Cause:
-images published for amd64 only. Up to 2026-11 that included the GPU node image
-(`tensorleap/k3s:v1.26.4-k3s1-cuda-…`), so every GPU install died here; `node-server`,
-`web-ui` and the zot registry are still amd64 only.
-**Fix:** let Docker run amd64 images, persistently: `sudo apt-get install -y qemu-user-static`;
-check with `docker run --rm --platform linux/amd64 alpine:3.18.3 uname -m` (prints `x86_64`).
-The `tonistiigi/binfmt` container also works but is lost on reboot. Then confirm the GPU node
-image has an arm64 build: `docker manifest inspect public.ecr.aws/tensorleap/k3s:v1.26.4-k3s1-cuda-11.8.0-ubuntu-22.04-v1`
-lists `arm64`. If it does not, install with `--cpu` now and `leap server reinstall` with GPUs
-once it does. Emulation never carries the GPU: only the node image and the engine images
-(both arm64) touch it. The user's own model needs ARM CUDA wheels for GB10 (PyTorch cu128/cu130),
-or it runs on CPU.
+waiting for as stopped (the status can also read `restarting`). Seen on two DGX Sparks
+(2026-09, 2026-11), every retry identical. Cause: the node container runs an amd64 image.
+Since **1.6.118** every image of a release has an arm64 build and nothing needs amd64
+emulation, so on a current release only two things cause this:
+
+- **An amd64 node image is still cached in Docker.** Until 2026-11 the GPU node image
+  (`tensorleap/k3s:v1.26.4-k3s1-cuda-…`) was amd64 only. Docker reuses a cached image as is,
+  and `leap server uninstall --purge` does not remove it, so a machine that tried before
+  keeps failing on every release. Check: `docker image inspect --format '{{.Architecture}}'
+  <node image>` prints `amd64`, or nothing, instead of `arm64` (the preflight names the image).
+  **Fix:** `docker rmi -f <node image>`, then install again: Docker pulls the arm64 build.
+- **The server being installed is older than 1.6.118.** Some of its images are amd64 only
+  (which ones depends on the release: `web-ui` in 1.6.116; `node-server` and the zot registry
+  in 1.6.117). Without emulation they fail with `exec format error`, and an install that got
+  past cluster creation waits on `Deployment is not ready: tensorleap/tensorleap-web-ui`.
+  **Fix:** install 1.6.118 or later (no `--tag`, or a newer one). Only when an older release
+  is required: `sudo apt-get install -y qemu-user-static` first (the `tonistiigi/binfmt`
+  container also works but is lost on reboot). Emulation never carries the GPU.
+
+**GPU on a DGX Spark** also needs 1.6.118 or later: on older servers the node never reports
+`nvidia.com/gpu` (`leap server tools kubectl describe node`), because the GPU's unified memory
+makes the older NVIDIA device plugin exit. The arm64 engine image is built on CUDA 13, so the
+host needs NVIDIA driver 580 or newer, and the user's own model needs ARM CUDA wheels for the
+GB10 (PyTorch cu128/cu130), or it runs on CPU.
 
 ### 14. "network <id> not found"
 `docker network prune` or a Docker reset removed the k3d network.
