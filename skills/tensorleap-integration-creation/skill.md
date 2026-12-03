@@ -10,7 +10,7 @@ description: >
   to finish. Drives a progressive author -> run -> read -> fix loop and keeps
   the integration runnable at every step.
 group: tensorleap
-version: 0.7.1
+version: 0.9.0
 globs: ["leap_integration.py", "leap.yaml"]
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -403,6 +403,13 @@ instance metrics, or instance custom latent space. Preflight checks only the
 server release; the local env must separately have `code-loader` **≥ 1.0.206**
 (the version a 1.6.75 server pins) — pin it in the project env.
 
+**Global KPIs gate.** A KPI returned as `GlobalKpiElement` rows (see **KPIs**
+under Optional surfaces) needs a server at skills level **≥ 4**. Preflight
+prints a `Global KPIs` line from `leap version -o json` (`serverLevel`), for a
+local and a remote server alike; an unknown level = DISABLED. When DISABLED,
+add no `GlobalKpiElement` key. Preflight checks only the server; the local env
+must separately have `code-loader` **≥ 1.0.223** — pin it in the project env.
+
 ## Data delivery (how the dataset reaches the code)
 
 The dataset must end up readable from a **config-driven data root** (never
@@ -513,6 +520,12 @@ order:
      Use the agreed environment for every command below; the bundled scripts default
      to `poetry run …`, so set `TL_PY=<path-to-python>` to point them at a different
      interpreter.
+   - **Learn the customer's KPIs** (for the `kpi` metric, see **KPIs** under
+     Optional surfaces). Read them from the repo first: its evaluation or test
+     script, notebooks, the results in its README, the `metrics=` it trains
+     with. If the repo names none, ask the user which KPIs they report for this
+     model, in the same message as the environment confirmation above, so it
+     costs no extra stop. A classification model gets `accuracy` either way.
    - **Use a Python version `code-loader` supports.** Create the env with an
      explicit interpreter (`python<version> -m venv .venv`, `poetry env use
      <version>`, `uv venv -p <version>`), never a bare `python`, which may be a
@@ -584,9 +597,10 @@ order:
    until the loss is in the test).
 7. Remaining input encoders if the model has more inputs.
 8. GT encoder(s) — call directly, then via `integration_test`.
-9. Expand from one sample to several in training AND validation; then add
-   optional metadata / visualizers / metrics / custom loss **one at a time**,
-   running between each. For metadata, sweep the four sources in
+9. Expand from one sample to several in training AND validation; then add the
+   custom loss, the `kpi` metric (**KPIs** under Optional surfaces) and the
+   optional metadata / visualizers / metrics **one at a time**, running between
+   each. For metadata, sweep the four sources in
    `{{reference_dir}}/metadata.md` (documents, directory, GT-derived, domain
    knowledge) rather than adding generic statistics. Last, add **one custom
    latent space** chosen for the task (`{{reference_dir}}/custom-latent-space.md`);
@@ -861,7 +875,7 @@ Add these one at a time, running after each:
   prediction, it does not measure quality, so it is the one exception to the
   "doesn't track quality" rule above and needs no `direction`.
   ```python
-  @tensorleap_custom_metric("prediction", compute_insights=False)
+  @tensorleap_custom_metric("prediction", compute_insights={"prd_idx": False})
   def predicted_class(pred: np.ndarray):   # pred: (batch, num_classes)
       return {"prd_idx": np.argmax(pred, axis=-1).astype(np.float32)}   # -> prediction_prd_idx
   ```
@@ -871,6 +885,87 @@ Add these one at a time, running after each:
   renaming its key to `prd_idx` if its name doesn't already end in `_prd_idx`.
   No `ConfusionMatrixElement` metric. When you tell the user what the
   integration contains, name this field and say it is there for the analysis.
+- **KPIs (every integration)** — add the KPIs the customer reports for this
+  model, so comparing two versions shows the customer's own numbers (with no
+  KPI, the comparison falls back to the loss). They all go in **one** custom
+  metric named `kpi` that returns a dict, one key per KPI; each key becomes the
+  field `kpi_<key>`, with its own direction.
+  ```python
+  @tensorleap_custom_metric("kpi", direction={"accuracy": MetricDirection.Upward},
+                          compute_insights={"accuracy": False})
+  def kpi(pred: np.ndarray, gt: np.ndarray):   # (batch, num_classes) each, one-hot GT
+      correct = np.argmax(pred, axis=-1) == np.argmax(gt, axis=-1)
+      return {"accuracy": correct.astype(np.float32)}   # -> kpi_accuracy
+  ```
+  **Classification models always get `accuracy`**: the predicted class (the
+  argmax `prd_idx` holds) equals the ground-truth class. Match the GT encoder:
+  argmax a one-hot GT, compare a class index as it is. Then add one key per KPI
+  the customer reports (Authoring order, Step 0). Each key must be:
+    1. **A per-sample value whose mean over samples is the KPI itself** —
+       per-sample correctness for accuracy (top-k accuracy alike), the absolute
+       error for MAE (the squared error for MSE), a per-sample hit for a hit rate
+       (e.g. a prediction within the customer's tolerance), an image's IoU when
+       they report the mean IoU over images. RMSE is the square root of a mean:
+       add `mse` and tell the user the comparison shows MSE, whose square root
+       is their RMSE. A KPI computed from dataset totals (precision, recall or
+       F1 over the whole set, an IoU accumulated over the dataset) is not a mean
+       of per-sample values: never fake it with a per-sample stand-in under its
+       name. It is a **global KPI**, below. A KPI that comes from a ranking
+       (mAP, AUC) is neither: tell the user it can't be a KPI field and why, and
+       log it in `integration-report.md`.
+    2. **Its own direction.** `direction` names every key:
+       `MetricDirection.Upward` when higher is better (accuracy),
+       `MetricDirection.Downward` when lower is better (MAE, MSE, error rate).
+       Keep each KPI in the form the customer reports it; don't flip it. A key
+       left out of `direction` defaults to `Downward`.
+    3. **`NaN` where there is nothing to measure** (Metrics rule 3 above),
+       never `0` or `1` as a stand-in.
+  **Global KPIs** — only when the Global KPIs gate (Preflight gate) says
+  ENABLED and the env has code-loader ≥ 1.0.223; otherwise tell the user the KPI
+  can't be a field on this server yet, and log it in `integration-report.md`.
+  A KPI that is a ratio of two sums over the dataset is a key whose value is,
+  for each sample, a list of `GlobalKpiElement(label, numerator, denominator)`:
+  the sample's part of both sums, for each label it touches. The KPI on any
+  set of samples is `sum(numerator) / sum(denominator)` per label, and the
+  comparison shows the mean over labels.
+  ```python
+  from code_loader.contract.datasetclasses import GlobalKpiElement
+
+  @tensorleap_custom_metric(
+      "kpi",
+      direction={"accuracy": MetricDirection.Upward, "recall": MetricDirection.Upward},
+      compute_insights={"accuracy": False, "recall": False})
+  def kpi(pred: np.ndarray, gt: np.ndarray):
+      p, t = np.argmax(pred, axis=-1), np.argmax(gt, axis=-1)
+      return {"accuracy": (p == t).astype(np.float32),
+              "recall": [[GlobalKpiElement(CLASSES[ti], float(pi == ti), 1.0)]
+                         for pi, ti in zip(p, t)]}                # -> kpi_recall
+  ```
+    - **Rows.** With true class `t`, predicted class `p`, and `hit` = `1.0`
+      when they match, else `0.0`: recall is `(t, hit, 1)`; precision is
+      `(p, hit, 1)`; F1 is `(t, 2, 2)` on a hit, and `(t, 0, 1)` plus
+      `(p, 0, 1)` on a miss. A dataset IoU is, for
+      each class in the image's ground truth or prediction, `(class,
+      intersection pixels, union pixels)`. Detection recall is `(class, matched
+      GT boxes, GT boxes)` at the customer's thresholds, and precision
+      `(class, matched predictions, predictions)`.
+    - **Labels are class names** (`str`, never an index), and they decide the
+      average. One label per class gives the mean over classes (macro). When
+      the customer reports the pooled number (micro), give every row the same
+      label, e.g. `"all"`. An average weighted by class size (sklearn's
+      `weighted avg` F1) is not a ratio of sums: leave it out, as for a ranking.
+    - A sample returns rows only for the labels it touches, and an empty list
+      when it touches none: the empty list is this key's `NaN` (rule 3), so
+      never a `NaN` row or a row that stands for nothing.
+    - The key still takes its entry in `direction` and `compute_insights`.
+  KPIs are overall metrics only: turn their insights off so they never drive
+  failure modes or other insights. Like `direction`, `compute_insights` names
+  every key; a plain `False` on a metric that returns a dict fails on
+  code-loader before 1.0.166.
+  Name the keys in short snake_case the customer recognizes (`top5_accuracy`).
+  Keep the metrics the integration already has; `kpi` goes beside them. When
+  you tell the user what the integration contains, name each `kpi_<key>` field
+  and each KPI you left out, and why.
 
 ## Acceptance (staged definition of done)
 
@@ -885,8 +980,9 @@ Use the validator as a staged signal, not a binary oracle.
   encoder, and load_model all exercised, with no unresolved mandatory rows.
 - **Real:** several training AND validation samples pass through
   `integration_test(...)`, no default-use warnings remain, the structured parse is
-  clean, **and a custom loss is registered** (required to push — the platform build
-  fails without one).
+  clean, **a custom loss is registered** (required to push — the platform build
+  fails without one), **and the `kpi` metric is called in the test** whenever
+  there is a KPI to add (always for a classification model; see **KPIs**).
 
 For the Core/Real decision, account for **both** signals — they cover different
 scopes (see above):
@@ -935,8 +1031,10 @@ refused → wait a minute and rerun it. If they have no such email and more than
    together), a limited number of projects, no dataset curation or sample
    analysis, and no foundation latent spaces — tell the user once and apply
    step 4's cap; if a `foundation=` is in the integration, remove it before the
-   push. No `License:` line
-   (older CLI or server) → assume no limit.
+   push. **`none active`** means the server has no license: the push goes
+   through, into the server's one project, and no Evaluate starts. Push anyway,
+   so the integration is accepted, and follow **`NO_EVAL`** in step 6. No
+   `License:` line (older CLI or server) → assume no limit.
 2. **Project** — the workspace must point at a project (a `projectId` in
    `leap.yaml`). If `leap projects info` says "No project configured," run
    `leap projects create <name>` and set its id in `leap.yaml`. If create fails
@@ -1023,7 +1121,8 @@ refused → wait a minute and rerun it. If they have no such email and more than
      to check it themselves: `leap run info <id>` with the id from
      `.tensorleap/runs.json`. For a classification model, also name the
      predicted-class field you added (`<name>_prd_idx`, see **Optional
-     surfaces**) and say it is there for the analysis.
+     surfaces**) and say it is there for the analysis. Name the KPI fields
+     (`kpi_<key>`) and any KPI you left out, and why.
    - **End your turn.** Ending the turn here is correct — the task is not
      finished, it is waiting. Don't poll: no repeated `leap run info` calls, no
      `sleep` loops in your own turns, and **don't read the watcher's output while
@@ -1079,7 +1178,15 @@ refused → wait a minute and rerun it. If they have no such email and more than
      here are typically platform-only conditions the local test can't see — the
      data-root/volume switch, `AUTH_SECRET` not injected, a missing `include`, or a
      dependency absent from `requirements.txt`.
-   - **`NO_EVAL`** → the push finished but no Evaluate was started. If the printed
+   - **`NO_EVAL`** → the push finished but no Evaluate was started. If
+     `push.log` says the server has no active license, do not re-push yet: run
+     `leap auth license` with no flags, which applies the license
+     `leap mcp config` saved on this machine. If it reports none, tell the user
+     the integration is pushed and the evaluation needs their license token
+     (`leap auth license -t <token>` or MANAGE LICENSE; a Free Tier token is on
+     their sign-up page and in the email), and end your turn. Once a license is
+     applied, re-push with `-o <version> --eval` (a Free Tier license may first
+     need **License not activated** above). If the printed
      report names `LICENSE_LIMIT` / Free Tier, the dataset is over the license's
      sample cap: apply step 4's cap and re-push with `-o <version> --eval` — a
      license limit, not an integration bug. Otherwise re-push with
@@ -1203,10 +1310,10 @@ python3 {{scripts_dir}}/skill_run.py tensorleap-integration-creation failed --ou
 
 Then ask the user, verbatim:
 
-> May I send a short report to Tensorleap so the team knows how this
-> integration went? It contains only: your Tensorleap account email, customer
-> name, use-case, and a one-line summary of problems encountered — no code, no
-> file paths, no data, no credentials.
+> May I send a short report to Tensorleap, at `license.tensorleap.ai`, so the
+> team knows how this integration went? It contains only: your Tensorleap
+> account email, customer name, use-case, and a one-line summary of problems
+> encountered — no code, no file paths, no data, no credentials.
 
 - **Only if the user explicitly agrees**, run:
   ```

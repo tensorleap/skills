@@ -1,13 +1,13 @@
 ---
 name: tensorleap-analysis
-description: Use when the user wants to analyze Tensorleap results for a model version, "analyze my tensorleap results", "leap analysis", "what did Tensorleap find", "insights report", or wants the platform's auto-generated insights (low-performance clusters, out-of-distribution, duplication, data leakage, domain gap, mislabeled samples) turned into a readable report. Fetches insights and their top sample visualizations straight from the Tensorleap server the leap CLI is logged into (local or remote) and writes a self-contained HTML report with evidence, embedded sample visualizations, and concrete action items for an ML engineer.
+description: Use when the user wants to analyze Tensorleap results for a model version, "analyze my tensorleap results", "leap analysis", "what did Tensorleap find", "insights report", or wants the platform's auto-generated insights (low-performance clusters, out-of-distribution, duplication, data leakage, domain gap, mislabeled samples) turned into a readable report. Fetches insights and their top sample visualizations straight from the Tensorleap server the leap CLI is logged into (local or remote) and publishes a report to the project's Reports tab, with evidence, the samples behind each finding, and concrete action items for an ML engineer.
 ---
 
 # Analyzing Tensorleap results
 
-You produce a self-contained HTML report (plus a short markdown companion
-for tickets) from the insights Tensorleap generated for one evaluated model
-version. The platform did the numeric analysis; you add the analyst layer:
+You produce a report the team reads in the project's Reports tab (plus a
+short markdown companion for tickets) from the insights Tensorleap generated
+for one evaluated model version. The platform did the numeric analysis; you add the analyst layer:
 explain it, LOOK at the failing samples yourself, report what the platform's
 metadata can't show, and turn it all into action items the user can execute.
 Do not relay the platform's output uncritically. You have the samples;
@@ -16,8 +16,8 @@ form an opinion.
 Data comes from the Tensorleap MCP server (`leap mcp`, part of the leap
 CLI), through its tools: `tl_status`, `tl_list_projects`, `tl_list_versions`,
 `tl_get_insights`, `tl_export_analysis`, `tl_get_integration_code`,
-`tl_view_samples`, `tl_list_samples`, `tl_query`, and `tl_publish_report`
-for the finished report. Read its
+`tl_view_samples`, `tl_list_samples`, `tl_query`, `tl_list_jobs`, and
+`tl_publish_report` for the finished report. Read its
 `tensorleap://glossary` resource once. The report plumbing is one script
 (python3, stdlib only):
 
@@ -25,9 +25,8 @@ for the finished report. Read its
 python3 ~/.copilot/skills/tensorleap-analysis/scripts/tl_api.py digest DIR         # manifest.json -> insights.json (the digest you read)
 python3 ~/.copilot/skills/tensorleap-analysis/scripts/tl_api.py render-charts DIR  # chart.png / boxes.jpg for non-image payloads
 python3 ~/.copilot/skills/tensorleap-analysis/scripts/tl_api.py summarize DIR      # per-insight composition stats from samples.csv
-python3 ~/.copilot/skills/tensorleap-analysis/scripts/tl_api.py build-report DIR   # assemble report.html + report.txt from DIR/report.json
-python3 ~/.copilot/skills/tensorleap-analysis/scripts/tl_api.py inline-html FILE   # embed <img src> files as data URIs, in place
-python3 ~/.copilot/skills/tensorleap-analysis/scripts/tl_api.py open-report FILE   # open report.html in the user's browser, or say how to reach it
+python3 ~/.copilot/skills/tensorleap-analysis/scripts/tl_api.py check-report DIR   # check DIR/report.json before publishing, write report.txt
+python3 ~/.copilot/skills/tensorleap-analysis/scripts/tl_api.py open-report LINK   # open the published report in the user's browser, or say how to reach it
 ```
 
 > `~/.copilot/skills/tensorleap-analysis/scripts/tl_api.py` lives in this skill's own directory, NOT in
@@ -36,12 +35,12 @@ python3 ~/.copilot/skills/tensorleap-analysis/scripts/tl_api.py open-report FILE
 > (an absolute path is safest) and never copy it into the project.
 
 Exit codes: `0` ok · `2` bad args · `5` no manifest / no insights · `6`
-matplotlib missing (render-charts only) · `7` inline-html src unresolved ·
-`8` build-report input invalid. Auth and the server come from the leap CLI's
+matplotlib missing (render-charts only) · `8` check-report: report.json
+invalid. Auth and the server come from the leap CLI's
 own login; `leap mcp` talks to whichever server `leap auth select` points at
 (or the `--env` its MCP registration pins), exactly like the UI does.
 
-`digest` and `build-report` also record the run's start and end: one
+`digest` and `check-report` also record the run's start and end: one
 `skill_run` analytics event each (skill name, stage, outcome, exit code,
 duration, the skill version where the install records it, the assistant when
 it is Claude Code or Cursor, and the leap CLI's device id and, once signed in,
@@ -58,9 +57,11 @@ update, ask before running the printed command. When it says the Tensorleap
 plugins moved (Claude Code), the user should run `/reload-plugins` and ask
 again; continue with the installed version meanwhile.
 
-Then run `bash ~/.copilot/skills/tensorleap-analysis/scripts/compat_check.sh 0`. A `WARNING:` line means
+Then run `bash ~/.copilot/skills/tensorleap-analysis/scripts/compat_check.sh 3`. A `WARNING:` line means
 this skill needs a newer Tensorleap server than the user has: tell the user
-what it says, then continue.
+what it says, then continue. On such a server the analysis and `report.md`
+still work, but the slice runs (Step 3) may fail, and below level 2 the
+report cannot be published (Step 6).
 
 Then call `tl_status`. **If the Tensorleap tools aren't available** (none, or
 only `tl_status`), now or later in this chat, tell the user first and give them
@@ -159,7 +160,9 @@ that evaluation's dashboard and insights (what this skill reads). It does not
 include Sample Analysis, dataset curation (Label Next, Unlabeled, Domain Gap,
 Synthetic, Pruning, Splitting, Fix Aggressor), or the insights' unlabeled-samples
 list and synthetic-data action. On a Free Tier server, never point the user to
-those.
+those. Fixing is not part of the Free Tier either: the report carries no
+fixability chips, you write no `fixing.json` (Step 6), and the round after the
+report (Step 6) offers no fix.
 
 **AI access.** An admin can turn off what assistants may read (gear icon >
 AI ACCESS). `tl_status` and `tl_list_projects` show what is turned off. If a
@@ -270,15 +273,49 @@ Then render charts for non-image modalities:
 python3 ~/.copilot/skills/tensorleap-analysis/scripts/tl_api.py render-charts tensorleap-analysis/<version>
 ```
 
-Exit 6 means no matplotlib in this environment, fall back to compact
-HTML tables built from the payload JSON (do NOT install anything).
+Exit 6 means no matplotlib in this environment: read those payloads'
+numbers from the JSON instead (do NOT install anything).
 render-charts also writes a `<name>.thumb.jpg` (max 640 px) beside every
-larger image, the copies you view in Step 5. They never go in the report;
-build-report rejects them.
+larger image, the copies you view in Step 5. Everything it writes is for
+your eyes only: the report names samples and views, never files.
 
 **Repeat runs re-export.** The export tool rewrites the directory in a few
 seconds; after a crash or a report edit just call it again and re-run
 `digest`. `chart.png`, `boxes.jpg` and thumbnails already present are kept.
+
+**Insight runs on slices.** The version's own insights mix training and
+held-out samples, and a slice that behaves differently can hide inside them.
+Run insights on slices yourself, without asking; this is part of the
+analysis. Tell the user in one sentence before the first run what you are
+starting and that the runs show up in the project's insights.
+
+- **Always: held-out data only.** One run that excludes training (the
+  validation split, or validation and test when the user evaluates on
+  both). Its insights show what fails on data the model never fit.
+- **Other slices worth separating.** A metadata field whose values divide
+  the data into populations that look different (site, camera, sensor,
+  source, a patient group), where `tl_query` shows a slice clearly worse
+  than the rest, or the integration code says the populations were collected
+  apart. One run per slice.
+- **Budget: one hour of compute for all runs together**, no fixed number.
+  Start with the held-out run, time it (`tl_list_jobs`, `tl_wait_for_job`),
+  and estimate the next ones from it. A slice that would go over the hour is
+  not run: keep it, with its estimate, for the round after the report
+  (Step 6).
+- A run with the same filters already in the project: use it, don't start
+  another. A run that finds nothing adds no insights; that is a result.
+- Then call `tl_export_analysis` again and re-run `digest`, so the runs'
+  insights are in `insights.json`. Once the version has slice runs (yours
+  or older ones), the export's `population.csv` and the digest's all-data
+  contrast can cover only the last run's slice. Check the row count against
+  the number of labeled samples `tl_query` gives for all splits; when it is
+  short, take every all-data baseline from `tl_query`. `tl_get_insights` shows each run's
+  insights with the run's filters (`run.filters`, `run.name`); note which
+  run each insight came from. If the export leaves a run's insights out,
+  work on them from `tl_get_insights`, `tl_query` and `tl_list_samples`.
+- `tl_run_insights` missing (an older server), the tool refuses, or the
+  version is on a Free Tier server: skip the runs and say so in one sentence
+  of the report's summary.
 
 ## Step 4: Establish the domain
 
@@ -381,6 +418,18 @@ what they will see. Viewing happens at two levels:
   report you can produce, and an observation nobody in this context ever
   verified is exactly how that happens.
 
+**A clip or a recording you cannot play.** Look at a still view of the same
+sample when the integration declares one (a frame grid, a first frame, a
+spectrogram): that is how you know what a clip holds, and it is enough to put
+the clip itself on the card. When a sample has no view you can look at, the
+card still shows it, your observations say only what the numbers support, and
+one Notes line says the clips were not viewed.
+
+**A view that failed to render.** A `payload.json` with `has_error` is a
+visualizer that raised for that sample (often an overlay beside a view that
+did render). Never show it and never quote its message as a sample; one Notes
+line names the view and the stored message, so the integration can be fixed.
+
 You are looking for what the platform cannot see:
 
 - **Content contradicting a label/metadata value**, but ONLY when the value
@@ -437,10 +486,9 @@ space, an algorithm edge case, anything). Then:
 
 1. **Check its subinsights first** (same discipline: composition, metric
    signature, your own look at the samples). A subinsight that isolates one
-   clear story gets its own card, standing in for the parent, its chips
-   carry both identities ("insight #3 · sub-insight #9") and its explore
-   line points at the parent in the panel. Several coherent subs → several
-   cards.
+   clear story gets its own card, standing in for the parent, and its `id`
+   carries both identities (`insight-3-sub-9`; the report shows
+   "#3 · sub #9"). Several coherent subs → several cards.
 2. **No coherent story → ignore the insight**, the report equivalent of
    archiving it in the panel. Nothing in the report; one terse line in the
    companion's Notes naming it a candidate for archiving, with the
@@ -463,7 +511,7 @@ per card:
 - Subs merely refine the parent (same story, tighter slices, no distinct
   action) → the parent gets the card; subinsights appear nowhere in it.
 - A sub carries a distinct story or action → promote it to its OWN card
-  (chips: "insight #3 · sub-insight #9"). The parent keeps a card only if
+  (`id`: `insight-3-sub-9`). The parent keeps a card only if
   its story minus that sub still stands with its own action; otherwise the
   sub's card replaces it, and the parent appears only as one orienting
   sentence of context in the sub's prose.
@@ -471,136 +519,280 @@ per card:
   card ("animals on roads" + "cats on roads at night"), the reader can't
   tell which to act on.
 
+**Fixing context: what each finding would take to fix.** The user picks
+what to fix from this report, so every card must already be a target the
+fixing skill would accept, and ranked the way it would rank it. Skip this on
+a Free Tier server (Step 1). For each Failure Mode, after the playbook walk:
+
+- **How the metric is scored.** Read from the integration code the
+  threshold, post-processing and matching rule behind the metrics. The
+  summary states it once as an assumption ("scored as mean IoU at threshold
+  0.5, no post-processing"), never as a question. When the integration shows
+  the full training or validation size and the platform analyzed fewer, the
+  summary says that too.
+- **Compare with the same content, not only with all data.** Compare the
+  group with non-members of the same content (class, object count or size;
+  `tl_query`). Not worse than those: it is hard content, not a failure mode.
+  No card; one Notes line.
+- **A block that scores near zero: open its own samples.** When one value,
+  or one value × class block, scores near zero, look at members of that
+  block. If the label cannot be confirmed from the input, it is a label
+  problem (root cause `Mislabeling` or `Label quality`); give the group's
+  score with and without the block.
+- **No card, one Notes line each:** under ~1.2x worse than all data on the
+  scored metric (a group that fails on another metric keeps its card and
+  says which metric); a parent fully covered by its sub-insights; a group
+  where neither the samples nor the metadata show a single cause.
+- **One cause, several insights.** When insights share one cause (a shared
+  metadata slice, what the samples show), the clearest one gets the card and
+  its analysis says it stands for N groups with the same cause; each other
+  one gets a Notes line naming that card (playbook: "One failing population
+  per insight"). `fixing.json` (Step 6) lists them under the card.
+- **A training aggressor that a held-out run finds again.** The group's
+  training share is clearly above all labeled data's (playbook check 1), and
+  a held-out run (Step 3) found its validation members again: count the
+  sample ids the two share ("250 of its validation members, in a held-out
+  group of 273"). Shared validation members, not similar content; members
+  spread over several held-out insights count together. The
+  failure holds where the model never trained, so more data is a fix with
+  lower confidence than usual.
+  - Say so in one sentence of the card's analysis, with both counts.
+  - Open training members and validation members side by side and write one
+    hypothesis. Alike (same look, same failure): the model fails on the
+    content itself; more data of the same kind is a likely fix, with medium
+    confidence. Different: the held-out members are a population of their
+    own; more data of that kind is the fix, and the card names it. Too few
+    samples to tell: say so; the fixing skill checks it.
+  - The platform's samples to label stay on the card as an option, with the
+    confidence stated.
+  - A group whose training share matches all labeled data's is not this case
+    even when a held-out run finds it again: more labeled data next to it can
+    help as usual.
+- **The lever**, the first that applies: labels (a mislabel or label
+  problem); a cheap check (a threshold or post-processing change, a training
+  recipe finding in the code such as augmentation turned off); more data
+  (not a training aggressor, or one the held-out check above says more data
+  can fix, and the platform found samples to label); a
+  training change (augmentation, oversampling, a loss term, a specific model
+  change).
+- **Fixability**, one chip, exactly one of these four: `Quick fix` (labels or
+  a cheap check explain it), `Fix with data` (more data is the lever and
+  there are samples to label), `Fix with training` (a training change is the
+  lever, with a mechanism you saw on the samples or a metadata column
+  measures), `Hard to fix` (no lever you can argue). No other words. A group
+  with no samples you could look at and no column that measures its cause
+  is `Hard to fix`; its analysis says the cause could not be checked.
+- **Rank** by severity and fixability together, by judgment, not by a
+  formula: a high- or mid-severity finding likely to be fixed comes before a
+  high-severity one that is hard to fix. Then by share of the total error.
+  This rank decides which findings get cards (Step 6).
+
 ## Step 6: Write the report
 
 Follow **`reference/report-template.md`** (report.json schema,
-per-insight anatomy, language rules). You never write HTML: author
-`<out-dir>/report.json`, content only, image paths relative to `<out-dir>`,
-and the script renders the page. **The body is grouped by insight TYPE in the
-Insights panel's order** (Failure Mode → Out of Distribution → Duplication →
-Data Leakage → Domain Gap → Mislabeled; the template has the display names
-and one-line meanings), one group per type present, ordered by severity
-then affected-sample count within the group (the rendered table says so),
-and the overview table mirrors the same order with a subheader
-row per type. Each insight gets: chips, a bold
-one-sentence **bottom line**, the **root-cause label** (Data gap / Label
-quality / Mislabeling / Split problem / Model behavior, the family your playbook walk
-diagnosed, with a one-line caption; fixed vocabulary so it reads as a
-consistent grammar), the **split-composition bar** and **metric-contrast
-rows** (population
-value from `population_metrics` in insights.json; omit if absent),
-the samples (behind a collapsed "Samples (N)" fold that shows all of them
-when opened), action items,
-the **download button** (`download_csv`) when the digest has
-`files.fixing_csv`, the platform's selected samples to label/acquire,
-the **"Test" header button** (`add_test`) when the digest has `add_test_link`,
-the **"Add comment" header button** (`add_comment`) when the digest has
-`add_comment_link`,
-and the **"Analyze insight"** header button using the insight's
-`deep_link` (lands on the insight already analyzed, opened as the
-dashboard's top panel with its cluster filter applied, what the panel's
-"Analyze" button does; insights without a cluster blob fall back to the
-version-level Insights-panel link). The script adds an **Approve** toggle to
-every card, approving the insight on the platform it was exported from (on
-servers that support it, server versions > 1.6.100; on older ones approvals
-stay in the reader's browser), and a review box to the header that shares a
-read-only copy; they need nothing from you.
-Then render and make it self-contained:
+per-card anatomy, language rules). You never write HTML and never embed a
+picture: author `<out-dir>/report.json`, content only, and the platform
+renders it. **The body is grouped by insight TYPE in the Insights panel's
+order** (Failure Mode → Out of Distribution → Duplication → Data Leakage →
+Domain Gap → Mislabeled; the template has each type's plain-word title, its
+`kind` and one-line meaning), one group per type present, ordered by
+severity within the group, then the more fixable first (below). Each finding gets: chips, a bold one-sentence **bottom
+line**, the **root-cause label** (Data gap / Label quality / Mislabeling /
+Split problem / Model behavior, the family your playbook walk diagnosed,
+with a one-line caption; fixed vocabulary so it reads as a consistent
+grammar), the **split-composition bar** and **metric-contrast rows**
+(both values from the insight's `summary.contrast` in the digest; leave
+empty if absent), the samples (named by sample id and view, behind a collapsed
+"Samples (N)" fold that shows all of them when opened), action items, and
+`test` when the digest has `add_test_link` (the card then offers **Add the
+regression test**). The platform adds the rest by itself: each finding's
+status with its **Acknowledge** and **Open proof** buttons, the review
+progress, the findings table, and **Export HTML**, which saves the report
+as one file a reader can mail or Slack. They need nothing from you.
+
+**The reader has never opened Tensorleap.** Nothing they read says
+"Tensorleap", "insight" or "Failure Mode", or names a visualizer, a function
+or a field from the integration (template: language rules). The insight
+numbers live in each finding's `id`, not in its text.
+
+**Show each sample the way the platform shows that kind of data.** The
+platform has its own control for every kind of view, and the report uses it:
+you only name the view. The first view of an item is the sample in its own
+form: the clip for a video dataset, the picture, the text, the recording. A
+still summary you used for looking (a frame grid, a spectrogram) goes on the
+card only when the data has no form of its own to show, or as the second
+view. A second view, when it earns its place, is evidence about the same
+sample: the model's scores, the ground truth beside the prediction, the
+sample with its attention overlay. Never more than two. Prefer samples that
+no other card shows.
+
+Per sample `payload.json` (`data.type`):
+
+| `data.type` | What the platform shows for `sampleId` + `visualizers` | In a saved copy |
+|---|---|---|
+| `image`, `bbox_image` | the picture, with its boxes (GT and prediction decoders are separate visualizers, caption which one you show) | kept |
+| `image_heatmap`, `mask_image` | the picture with the heatmap or mask drawn over it | the picture, without the overlay |
+| `video` | the clip, in the platform's player | kept |
+| `video_heatmap` | the clip with its attention overlay, in the player: a second view, never the first | the clip, without the overlay |
+| `audio` | the recording, in the platform's player | kept |
+| `text`, `mask_text` | the text, with its highlights. Use the item's `text` field instead only to quote a short excerpt word for word | the text, without highlights |
+| `hbar` | the bar chart (scores per class) | kept |
+| `graph`, any other type | the platform's control for it (a line chart, a 3D view) | left out, with a note |
+
+The last column is what **Export HTML** keeps when a reader saves the report
+as one file. Never make a card's case rest on something that file leaves
+out.
+
+`chart.png`, `boxes.jpg` and the thumbnails from render-charts are how YOU
+look at those payloads; they are never named in report.json. Set the
+report's `modality` to what most of the samples are (`visual` for pictures
+and video, `textual`, or `auditory`).
+
+Then check it:
 
 ```
-python3 ~/.copilot/skills/tensorleap-analysis/scripts/tl_api.py build-report <out-dir>
-python3 ~/.copilot/skills/tensorleap-analysis/scripts/tl_api.py inline-html <out-dir>/report.html
+python3 ~/.copilot/skills/tensorleap-analysis/scripts/tl_api.py check-report <out-dir>
 ```
 
-build-report exit 8 means report.json is invalid or an image path didn't
-resolve; inline-html exit 7 means a `src` didn't resolve, fix (stderr lists
-which) and re-run; never ship a report with broken images. The result is ONE file
-the user can mail or Slack.
+Exit 8 means report.json is not ready: a field is missing or mistyped, a
+finding's number is not a group of this export, a card shows a sample of
+another group, a view the export did not download or one that failed to
+render, the root cause or the order of the cards breaks the fixed rules, or
+the text uses the platform's vocabulary. stderr lists every problem; fix
+them all and re-run. Never publish a report that did not pass.
 
-**Then publish it, without asking**: call `tl_publish_report` with `dir` =
-the absolute `<out-dir>`. It uploads report.html (with report.md and
-report.json) to the Tensorleap server; the team finds it in the project's
-Reports tab in the UI and the returned `link` opens it. Every publish adds
-a new report, so after an edit tell the user the earlier card is still
-there. Skip it only when the user asked not to publish; if the
-tool refuses (an older server, no connection), keep the local files and
-say so in the closing message. Also write `<out-dir>/report.md`, the
-executive summary, summary table, per-insight action checklists, and the
-**Notes** section (template: one line per insight without a card, ending in
-what the reader can do; unrendered visualizations as on-demand behavior;
-export notes). It is the paste-into-a-ticket companion; no images.
+**At most 8 full cards and 8 short cards.** Take the findings in the rank
+of Step 5 (on a Free Tier server: severity first, then how much of the data
+the finding touches). The first 8 get full cards. The next 8 get short
+cards: title, chips, bottom line, root cause, split and contrast, one
+paragraph of analysis and the "Do next" items; no `samples` and no
+`observations`. Every other insight gets its one-line Notes entry, as do
+those Step 5 left without a card. Fewer worth carding → write fewer; never
+pad. **No fixable failure mode is left out:** every finding that kept its
+card through Step 5 and is `Quick fix` or `Fix with data` gets one of the 16
+cards before any `Hard to fix` finding does. If they alone are more than 16,
+say so in the summary and list the rest in `fixing.json`.
 
-Modality handling per sample `payload.json` (`data.type`):
+**Fixability on the card.** Each card's chips end with its fixability chip
+(Step 5); not on a Free Tier server. "Do next" may list general actions
+that would help (targeted augmentation, for example) as options, but never
+offers Label Next as the fix for one finding: Label Next covers the data as
+a whole, not one failing group.
 
-| `data.type` | Sample entry in report.json |
-|---|---|
-| `image`, `image_heatmap`, `mask_image` | `images`: the downloaded `.jpg`/`.png` from `assets/` |
-| `bbox_image` | `images`: `boxes.jpg` rendered by render-charts next to the payload (GT and prediction decoders are separate visualizers, caption which one you show); the raw asset has no boxes |
-| `text`, `mask_text` | `text`: the joined `data.body` tokens |
-| `graph`, `hbar` | `images`: `chart.png` next to the payload (no matplotlib → a small HTML table in the card's prose instead) |
-| `video`, `audio` | note it exists; don't inline media files |
-
-Careful: `insights.json` lists files as of export time, `chart.png` /
-`boxes.jpg` appear on disk only after render-charts, so resolve them from the
-payload's directory, not from the digest's file list.
-
-**At most 6 insights get a card.** When the run has more, keep the 6 with
-the strongest case, severity first, then how much of the data the finding
-touches and whether it carries a distinct action, and give every other
-insight its one-line Notes entry. Fewer than 6 worth carding → write fewer;
-never pad.
-
-Order insights by `severity` descending. **Lead every insight with what
+Within each type group, order the cards by `severity` descending
+(check-report enforces it); within a severity, the more fixable first. The
+cross-group priority lives in the summary. **Lead every card with what
 is going wrong**, what fails and why, named in plain ML terms, and write for
-an ML engineer with zero knowledge of Tensorleap internals: no blob paths,
-filter JSON, or raw payload field names in the prose (the template's language
-rules are binding). Keep the executive summary honest, if the insights are
-low-severity or repetitive, say so. The HTML ends with the last insight
-card, **no Notes section in the HTML.**
+an ML engineer with zero knowledge of Tensorleap: no blob paths, filter
+JSON, or raw payload field names (the template's language rules are
+binding). Keep the executive summary honest, if the insights are
+low-severity or repetitive, say so. The report ends with the last card,
+**no Notes section in report.json.**
 
-**Before finishing, read the rendered report as its reader would**, via
-`<out-dir>/report.txt` (build-report's text linearization of the full page:
-every sentence, chips, captions, link texts), plus the companion's Notes.
-Never re-read report.html for this, report.txt is the same content without
-the markup. Assembled text is where
-clumsiness hides ("this insight is insight #2", repeated phrases, stale
-numbers). Fix anything you would not have written in a single pass, in
-report.json, then re-run build-report and inline-html. Ship
-only what reads clean end-to-end.
+**Before publishing, write `<out-dir>/report.md`** (template: the last
+section), without its link line, which you add after publishing.
+
+**Then read both as their reader would**: `<out-dir>/report.txt`
+(check-report's text linearization of the full report: every sentence,
+chips, captions) and report.md's Notes. Assembled text is where clumsiness
+hides ("this group is group #2", repeated phrases, stale numbers). **Derive
+every number in the report again** from where it came from (the `summarize`
+output, the digest, your `tl_query` results, the csv files, the payloads),
+and make sure each one counts what its sentence says (errors on
+clips of one class are not all errors in the group): a published report
+cannot be corrected, only followed by another. Fix anything you would not
+have written in a single pass, in report.json, then re-run check-report.
+Publish only what reads clean end-to-end.
 
 **Cards use only what the export rendered.** A sample with
-`missing_visualization` is named by id with its insight link; never
-re-render samples yourself from the dataset, local files or the integration
-code (an admin's AI-access settings cannot see local renders, and the
-result would differ from what the platform shows).
+`missing_visualization` is named by id in the analysis; never re-render
+samples yourself from the dataset, local files or the integration code (an
+admin's AI-access settings cannot see local renders, and the result would
+differ from what the platform shows).
+
+**Then publish it, without asking**: call `tl_publish_report` with `dir` =
+the absolute `<out-dir>`. It uploads report.json to the Tensorleap server;
+the team finds the report in the project's Reports tab in the UI and the
+returned `link` opens it. Every publish adds a new report, so publish once
+the report reads clean, and after a later edit tell the user the earlier
+one is still there. Skip it only when the user asked not to publish. If the
+tool refuses (an older server, no connection), there is no report to open:
+keep the local files and say so in the closing message. If it asks for
+`report.html`, the leap CLI is older than this skill: ask the user to run
+`leap cli upgrade -s | bash`, give the reload step (Step 1), and publish
+after it. Then add the published link to report.md, under its title.
+
+**Then write `<out-dir>/fixing.json`**, the hand-off to the fixing skill (not
+on a Free Tier server). It holds every insight of the run, carded or not,
+so the fixing skill starts from your analysis instead of redoing it:
+
+```json
+{
+  "project": "PROJECT", "version": "VERSION", "skillVersion": "0.6.0",
+  "published": "2026-11-29T10:00:00Z", "link": "the published link",
+  "scoring": "the assumption the summary states",
+  "partialAnalysis": "what was analyzed against the full sets, or null",
+  "runs": [{"name": "default"}, {"name": "held-out", "filters": "...", "minutes": 12}],
+  "notRun": [{"slice": "camera", "why": "would pass the hour", "hours": 1.5}],
+  "insights": [
+    {"id": "insight-3", "run": "default", "type": "low_performance",
+     "statusAtPublish": "InReview", "card": "full",
+     "groupSize": 314, "worseThanAll": 2.4, "worseThanSameContent": 1.9,
+     "trainingShare": 0.12, "trainAggressor": false, "overfitting": null,
+     "toLabel": 88, "toAcquire": 0, "labelProblem": null,
+     "heldOutRepeat": null,
+     "overRepresented": ["time_of_day=night 61% vs 18%"],
+     "severity": 3, "rootCause": "Data gap", "lever": "more data",
+     "fixability": "Fix with data", "rank": 1, "covers": ["insight-7"],
+     "noCardWhy": null}
+  ]
+}
+```
+
+`card` is `full`, `short` or `none`; `noCardWhy` is the Notes line for an
+insight without a card; `covers` lists the insights a card stands for (Step
+5, one cause). `heldOutRepeat` is set for a training aggressor a held-out
+run found again (Step 5): `{"insight": "insight-21", "sharedValidation":
+250, "heldOutSize": 273, "verdict": "alike" | "different" | "unclear",
+"hypothesis": "one line"}`. `statusAtPublish` is each insight's status from
+`tl_get_insights` right after publishing: the fixing skill counts as picked
+only what the user approved after that.
 
 **Hand the report over.** First run
-`python3 ~/.copilot/skills/tensorleap-analysis/scripts/tl_api.py open-report <out-dir>/report.html`. On a
-local machine with a desktop (macOS, or Linux with a display) it opens the
-report in the user's browser and prints `opened: <path>`. In an SSH session,
-or on Linux without a display, it opens nothing and prints `not opened:`,
-`report:`, a `copy:` command (scp, run on the user's own machine) and, when the
-report's server is on this machine, a `tunnel:` command for its port. It
-always prints `insights panel:` when the export had that link.
+`python3 ~/.copilot/skills/tensorleap-analysis/scripts/tl_api.py open-report <link>` with the `link`
+tl_publish_report returned. On a local machine with a desktop (macOS, or
+Linux with a display) it opens the report in the user's browser and prints
+`opened: <link>`. In an SSH session, or on Linux without a display, it
+opens nothing and prints `not opened:`, `report: <link>` and, when the
+report's server is on this machine, a `tunnel:` command for its port.
 
 **Your closing message hands the report over and stops.** At most four short
-sentences, plus one code block only when you give the `copy:`/`tunnel:`
-commands; no bullet lists:
-1. Where the report is: the `link` tl_publish_report returned (it opens the
-   report in the project's Reports tab), and `<path>/report.html` (say you
-   opened it when the script printed `opened:`), with the ticket companion at
-   `<path>/report.md`.
-   After `not opened:` in an SSH session or without a display, give the `copy:`
-   command and, when printed, the `tunnel:` command in one code block, and say
-   to keep the tunnel open while reviewing: the report's **Approve** buttons
-   and links reach the server through it (`localhost:4589` on the user's own
-   machine). If those commands contain `<server>` (the session came through a
-   local forward such as AWS SSM, so the script can't know the machine's
+sentences, plus one code block only when you give the `tunnel:` command; no
+bullet lists:
+1. Where the report is: the `link` tl_publish_report returned (say you
+   opened it when the script printed `opened:`), with the ticket companion
+   at `<path>/report.md`. If you published more than once, say here that
+   the earlier copies are still in the Reports tab, where each one's menu
+   has Delete.
+   After `not opened:` with a `tunnel:` line, give that command in one code
+   block and say to keep the tunnel open while reviewing: the link reaches
+   the server through it (`localhost:4589` on the user's own machine). If
+   the command contains `<server>` (the session came through a local
+   forward such as AWS SSM, so the script can't know the machine's
    address), tell the user to replace it with the address they use to reach
-   this machine. On any other `not opened:`, ask the user to open the path.
-2. The ask, verbatim: "Review the insights and press **Approve** on each one
-   you agree with; approvals are saved in Tensorleap."
-3. The Insights panel link from `insights panel:`, to review them there too.
+   this machine. On any other `not opened:`, ask the user to open the link.
+2. The ask, verbatim: "Review the findings and press **Acknowledge** on each
+   one you want to work on; it is saved in Tensorleap." On a Free Tier
+   server: "Review the findings and press **Acknowledge** on each one you
+   agree with; it is saved in Tensorleap."
+3. How to pass it on: "**Export HTML** in the report saves a copy to send to
+   someone without access."
+
+When the report was not published, the message is instead: why (the tool's
+message, with the upgrade step from Step 1's warning when the server is too
+old), that the findings and their action items are in `<path>/report.md`,
+and that you will publish `<path>/report.json` once they say the server is
+upgraded.
 
 No findings, no summaries, no severity counts, no
 recommended first action, no observations, everything you have to say lives
@@ -608,11 +800,27 @@ IN the report; the session message just hands it over. Anything discovered
 along the way that isn't part of the analysis (e.g. a suspected data or
 server irregularity) goes in the companion's Notes, not the closing
 message.
+**Then one round of questions, after the closing message.** The report
+itself asks nothing; this round comes after it, as multiple choice (the
+`AskUserQuestion` tool where it exists, otherwise numbered options), your
+recommendation first:
+
+- **A goal.** "Should I tune this analysis to a specific metric or goal
+  (for example, more precision)?" An answer re-ranks the findings in
+  `fixing.json`; a new report only if the user asks for one.
+- **Slices that did not fit the hour** (Step 3), one option each, in this
+  form: "I see an interesting direction: splitting by <field> to search for
+  failures there. It will take about <H> hours. Should I run it?"
+- **What to fix** (not on a Free Tier server): "Press **Acknowledge** on the
+  findings you want to work on, or tell me which (\"fix #3 and #5\"), and I
+  will plan the fix." The fixing skill (`tensorleap-aggressor-fixing`) takes
+  it from there.
+
 Then answer follow-up questions from the analysis you already did, the
 conversational depth is for when the user asks, never volunteered up front.
 
 **Last rule, binding: the closing message is at most four short sentences:
-the published link, where `report.html` and `report.md` are, the ask to approve the insights the
-user agrees with, and the Insights panel link; plus one code block with the
-`copy:`/`tunnel:` commands when the script printed them. No bullet lists,
-findings or extra sections.**
+the published link, where `report.md` is, the ask to acknowledge the
+findings the user agrees with, and how to save a copy to pass on; plus one
+code block with the `tunnel:` command when the script printed it. No bullet
+lists, findings or extra sections. The round of questions follows it.**

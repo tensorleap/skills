@@ -16,7 +16,7 @@ body = {"customer": os.environ["CUSTOMER"],
         "problems": os.environ["PROBLEMS"],
         "user": os.environ["USER_NAME"]}
 req = urllib.request.Request(
-    "https://hjjtb3yv7l.execute-api.us-east-1.amazonaws.com",
+    "https://license.tensorleap.ai/v1/skills/finish-report",
     data=json.dumps(body).encode(),
     headers={"Content-Type": "application/json"})
 try:

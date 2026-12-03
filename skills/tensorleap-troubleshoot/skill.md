@@ -13,7 +13,7 @@ description: >
   and when the fix needs a new Tensorleap release, sets up the workaround and
   writes a redacted support report for Tensorleap.
 group: tensorleap
-version: 0.1.0
+version: 0.1.4
 globs: []
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -92,8 +92,9 @@ Hard rules:
   (status, error report, logs) works from wherever the CLI is signed in; machine and cluster
   evidence needs a shell on the server, as the user who installed Tensorleap (its leap config is
   per user; an SSM session starts as `ssm-user`: `sudo su - <that user>` first).
-- **`leap server check` is not a diagnostic.** The shipped CLI has no such subcommand: it prints
-  the `leap server` help and exits 0, so it looks like success. Never use it.
+- **`leap server check` is not a diagnostic.** The CLI has no such subcommand: it fails with
+  `unknown command`, and an older CLI prints the `leap server` help and exits 0, which looks like
+  success. Never use it.
 
 ## Step 1: What broke
 
@@ -120,6 +121,11 @@ Then pick the starting point:
   failure** table first.
 
 ## Step 2: Collect the evidence
+
+The collector records that this skill started (one `skill_run` analytics event; Step 6 says what
+it carries). When you won't run it on this machine (the server is another one, or nothing needs
+collecting), record the start yourself first:
+`python3 <this skill's dir>/{{scripts_dir}}/skill_run.py tensorleap-troubleshoot started`.
 
 **On the server (machine and cluster).** Run the collector with this skill's absolute path
 (your shell's cwd is the user's folder, not the skill's):
@@ -179,12 +185,16 @@ them; otherwise the CLI:
   returned when the run was created (`Message: Unknown API Status Code!` only wraps it: the
   reason is in `Body`). A run whose pods never got scheduled has no logs either:
   its evidence is the pods' describe output and the events, which the collector gathers. A run
-  the CLI shows as FAILED with no reason can still have one in the run's details in the UI (out
-  of memory, for example): when the logs don't explain the failure either, ask the user for
-  that text or a screenshot.
+  that failed because one of its pods died (out of memory, an image that can't be pulled, a
+  crash loop) has the reason in its error report, as an `[Error]` entry such as
+  `Main engine process ran out of memory. …`; its logs often hold no error line at all. When
+  neither the error report nor the logs explain the failure, the run's details in the UI can
+  still show a reason: ask the user for that text or a screenshot.
 - **Logs outlive the pods.** When a run ends, Tensorleap archives every pod's log at that
   moment; `leap run logs`, `tl_get_job_logs` and the UI's log download all read that archive,
-  so a finished run's traceback is there even after its worker pods are gone.
+  so a finished run's traceback is there even after its worker pods are gone. `leap run logs`
+  (not `tl_get_job_logs`) also prints each pod's describe output from that moment, under
+  `Logs for describe-<pod>`: its last state, such as `OOMKilled`, and its memory limit.
   `leap server tools kubectl logs` only sees pods that still exist.
 - The user downloaded logs from the UI, or has any other file to send: redact it first with
   `bash <this skill's dir>/{{scripts_dir}}/tl_collect.sh --redact <file-or-folder>`.
@@ -303,9 +313,9 @@ Date (UTC): <when it started> · Reported: <today>
   append one line to its History section and change nothing else:
   `- <YYYY-MM-DD> incident: <symptom> → <cause> (troubleshoot <entry id>) → <fixed | workaround | reported>`.
   No secrets.
-- Record the outcome for Tensorleap. The collector recorded the start; one more `skill_run`
-  analytics event records how it ended (skill name, outcome, duration since the collector ran,
-  the skill version where the install records it, the assistant when it is Claude Code or
+- Record the outcome for Tensorleap, however it ended. The start is recorded (Step 2); one
+  more `skill_run` analytics event records how it ended (skill name, outcome, duration since the
+  start, the skill version where the install records it, the assistant when it is Claude Code or
   Cursor, and the leap CLI's device id and, once signed in, the Tensorleap user id; no code,
   paths or data; `TL_DISABLE_ANALYTICS=1` turns it off):
 

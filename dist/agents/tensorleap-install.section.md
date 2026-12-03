@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-install -->
-<!-- Tensorleap skill 'tensorleap-install' v0.1.13, generated from skills/tensorleap-install/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-install' v0.1.17, generated from skills/tensorleap-install/skill.md; do not edit here. -->
 # Install Tensorleap
 
 `leap server install` creates a single-node k3d Kubernetes cluster inside Docker, then installs
@@ -34,6 +34,17 @@ Hard rules:
   virtualenv first — active Python environments have broken the installer. (This applies to
   the installer only — the CLI installs fine inside a virtualenv, and conda is a perfectly
   good home for the user's *integration* code environment.)
+- **The saved license follows the install to another OS account; never ask for the token.**
+  `leap mcp config --license-token` saves the license for the account that ran it and shares a
+  copy with the other accounts on this machine, so `leap server install` finds it from any of
+  them and says so: `Using the Tensorleap license that OS account <name> saved on this machine`.
+  When the install has to move to another account (the one that owns the data, or that has
+  sudo), give the same `leap server install …` command and, in the same message, tell the user
+  in one sentence that their saved license comes along, so they don't go looking for the token.
+  Don't ask them to paste the token, don't print it, and don't read the license files
+  yourself. If the install still ends with "Tensorleap was installed without a license", run
+  `leap auth license` with no flags: it applies the saved license, and refuses when the server
+  already works under one. Ask for the token only when that command says there is none.
 - **Relay leap's next steps.** When a `leap` command ends with a next-step paragraph (it starts
   `Next,`, `Then,` or `When the evaluation finishes,`) or a license activation line, show that
   text to the user word for word: it is written for them, and the CLI prints each one only once.
@@ -346,7 +357,9 @@ when `leap` is not found, install it:
 curl -s https://raw.githubusercontent.com/tensorleap/leap-cli/master/install.sh | bash
 ```
 
-- No sudo available: `curl -s ... | BIN_DIR=~/bin USE_SUDO=false bash -s -- --no-sudo` — or
+- No sudo available (the script's sudo step fails and it prints this same command):
+  `curl -sL https://raw.githubusercontent.com/tensorleap/leap-cli/master/install.sh | BIN_DIR=~/.local/bin bash -s -- --no-sudo`,
+  then put `~/.local/bin` on `PATH` with the `export` line the script prints. Or
   download the binary directly from leap-cli GitHub releases, `chmod +x`, put it on `PATH`.
 - Pin a version: prefix with `TAG=v<x.y.z>`.
 - Server installs run on Linux/macOS (Windows → WSL2). On a shared server, each user installs
@@ -457,6 +470,15 @@ openssl verify -CAfile chain.pem cert.pem                   # chain validates (i
 - **Never invent or assume a host path.** Confirm each one exists (`ls -d <path>`) before it
   goes on the command line: a mount pointing at a non-existent or misspelled path is the
   empty-folder trap, and it is sticky (changing it later needs a reinstall).
+- **The account that runs the install must be able to read each path.** Check before you
+  compose the command: `ls <path>` as that account. On a shared server the data often sits in
+  another account's home folder (mode 750 on Ubuntu), and the installer checks `-v` folders as
+  the account that runs it, so Docker running as root does not help: the install stops on that
+  folder (catalog #7d). When the account can't read it, run the same install command from the
+  account that can — the saved license follows (hard rules), and the integration has to read
+  that data too. Second choice: the user asks the folder's owner for access. **Never suggest
+  changing permissions on a shared data folder** (`chmod`, `chown`, `setfacl`): other people's
+  access to it is not yours or the user's to widen.
 - **De-duplicate the list** and don't re-add a path that's already mounted — a repeated path
   fails the install at cluster creation with `Duplicate mount point`, after the entire pull
   phase (catalog #43b).
@@ -597,6 +619,12 @@ Until the image phase finishes there is no cluster yet, so this correctly answer
    Tensorleap then unlocks by itself. The installer says so ("Press Activate my license in the
    email we sent to <email>…"); relay that line, not the key. Applying the key from that email
    (Manage License, `leap auth license -t`) is only the fallback when the button doesn't work.
+   An install that ends with "Tensorleap was installed without a license" has none yet: before
+   they register, run `leap auth license` with no flags, which applies the license
+   `leap mcp config` saved on this machine, so its email becomes the admin. For a server on
+   another machine, sign in to it first (`leap auth login`). Only when that command reports no
+   saved license, get the user's token (a Free Tier sign-up's is on their sign-up page and in
+   the email) and apply it with `leap auth license -t <token>`.
    On the first visit the UI opens Keycloak's registration form with that email locked; the
    user only sets a password.
 5. CLI auth: **sign the CLI in yourself**, but **don't start the sign-in here: the user
@@ -758,9 +786,12 @@ data-dir **root**, so it survives `uninstall` and even `--purge` (only a manual
 file owned by the user who ran them, so write it directly, from this shell, even right after
 an install that added the user to the `tensorleap` group. Write the file in place (overwrite
 or append to it); don't replace it with a renamed temp file, because the data-dir root itself
-may not be writable from this shell. Only if writing still fails with `Permission denied` (a
-CLI from before this), create it once with
-`sudo install -m 664 -o "$(id -u)" /dev/null <data-dir>/install-notes.md` and write again.
+may not be writable from this shell. If writing fails with `Permission denied` because the
+install ran from another account, or added this one to the `tensorleap` group after this shell
+started, write it through the group instead: `sg tensorleap -c '<the same write command>'`.
+That needs nothing from the user. Only if that fails too (a CLI from before this), create it
+once with `sudo install -m 664 -o "$(id -u)" /dev/null <data-dir>/install-notes.md` and write
+again.
 Keep the "Current setup" section current and **append** to History — never rewrite it. Copy
 the template below **in full**, including the version, data-dir and docker data-root lines:
 those are exactly what a later upgrade needs, and they are the first thing people drop when

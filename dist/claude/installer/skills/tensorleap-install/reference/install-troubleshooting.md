@@ -138,14 +138,31 @@ original installing user.
 ```
 failed to create dataset volume directory: failed to stat directory with sudo: <user> is not in the sudoers file.
 failed to create dataset volume directory: mkdir $HOME/tensorleap: permission denied
+failed to create directory: this step needs sudo, and there is no terminal here to type its password: ...
 ```
 The "never install *with* sudo" rule does not mean sudo is unnecessary: the installer shells
 out to sudo to create/stat the data dir and dataset-volume paths. A user in `docker` but not
 in `sudoers` hard-fails here, and the prompt's suggested `$HOME/tensorleap` default is
 unwritable when the login user doesn't own that home.
+The last line is the installer run from a shell with no terminal (an assistant's own shell, a
+script) on an account whose sudo asks for a password: give the user the command to run in
+their own terminal, or run it from an account whose sudo asks for none.
 **Fix:** preflight with `sudo -v`. No sudo → choose a data dir and dataset volumes the user
 already owns and pass them explicitly (`-d`/`-v`), or have an admin pre-create the dirs and
 `chown` them to the installing user (stronger version of #43).
+
+### 7d. Dataset volume the installing account can't read
+```
+this account cannot read the dataset volume <path>: run the install from an account that can read it, or ask the folder's owner for access
+failed to create dataset volume directory: lstat <path>: permission denied
+```
+The second form is an older CLI's, printed only after the sudo steps and the GPU question. The
+folder is somewhere this account can't enter, typically another account's home folder on a
+shared server (Ubuntu creates them with mode 750). The installer checks `-v` folders as the
+account that runs it; that Docker runs as root does not help.
+**Fix:** run the same install command from the account that can read the data (the saved
+license follows it), or the user asks the folder's owner for access. Never suggest `chmod`,
+`chown` or `setfacl` on a shared data folder.
 
 ### 8. "no space left on device" (any phase)
 Can hit **three** filesystems independently: Docker's data-root, the Tensorleap data dir, and

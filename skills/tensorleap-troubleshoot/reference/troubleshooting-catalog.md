@@ -153,24 +153,44 @@ dashboard state in the browser's local storage, which some browser policies clea
 **Fix:** upgrade the server (`tensorleap-install`). Report it with the network path (VPN, SSH
 tunnel, SSM) if it continues on a current server.
 
-### L6. "License expired. Please run "leap auth license" to continue."
-**Confirm:** pushes and new runs fail with this message (HTTP 403); Population Exploration and
-Fetch Similar still work on results already computed. `leap auth whoami` shows the license's
-expiry (compare it with today) and the signed-in account.
-**Cause:** the license period ended. It counts from the day the token was *issued*, not
-applied, so a fresh airgapped install can show only a few days left.
-**Fix:** ask Tensorleap for a new token and apply it: MANAGE LICENSE, or
-`leap auth license -t <token>` (or `-f <file>`, the usual way to carry it to an airgapped
-server). A token issued to an email domain applies only while signed in with an account at that
-domain: check the account `whoami` shows first. Then resume what the expiry stopped:
-**Continue Evaluate** in the version's menu (not across an upgrade: F11).
+### L6. "No active license. …" or "License expired. …" on a run, a second project, or a push
+**Confirm:** new runs fail with a message that starts "No active license." or "License expired."
+(HTTP 403; the rest of it differs between server versions). A current server still accepts the
+push: `leap push` says that no evaluation will start, and a second project is refused with "No
+active license, so this server is limited to 1 project". Older servers refuse the push too.
+Population Exploration and Fetch Similar still work on results already computed.
+`leap auth whoami` shows `License: none active`, or with an older CLI or server the license's
+type and expiry (compare it with today), and the signed-in account.
+**Cause:** one of two.
+- *No license token was ever applied:* the server was installed without `--license-token`.
+  Older servers show this as `License: trial` with an expiry on the day the first account was
+  created: the first registration started a trial that ended at once. Common after a Free Tier
+  sign-up.
+- *The license period ended.* It counts from the day the token was *issued*, not applied, so a
+  fresh airgapped install can show only a few days left.
+
+**Fix:** apply a token: MANAGE LICENSE, or `leap auth license -t <token>` (or `-f <file>`, the
+usual way to carry it to an airgapped server). Never delete a project to make room for another.
+With no token ever applied, first try `leap auth license` with no flags, which applies the
+license `leap mcp config` saved on this machine; otherwise it is the token from
+the user's Free Tier sign-up page or email (no sign-up yet:
+https://www.tensorleap.ai/get-started/); the license then waits for activation → L7. Pressing
+**Activate my license** before the token is applied changes nothing on this server. When the
+period ended, ask Tensorleap for a new token. A token issued to an email domain applies only
+while signed in with an account at that domain: check the account `whoami` shows first. Then
+resume what the missing license stopped: **Evaluate** in the menu of a version pushed without
+one (or `leap push -o <version> --eval --no-wait`: without `--no-wait` the CLI first asks what
+changed, which needs a terminal), **Continue Evaluate** for a run it interrupted (not across an
+upgrade: F11).
 A new token applied but the days remaining don't change: a bug of servers before 1.6.100;
 upgrade (`tensorleap-install`).
 
 ### L7. "You have yet to activate your Tensorleap license…", or an "Activate your license" screen
 **Cause:** a Free Tier sign-up whose license isn't activated yet. **Fix:** press **Activate my
 license** in the sign-up email; the server unlocks by itself. Only if that button fails, apply
-the key from the same email (MANAGE LICENSE or `leap auth license -t <key>`).
+the key from the same email (MANAGE LICENSE or `leap auth license -t <key>`). The key is
+issued to the sign-up email's domain: on a server whose account uses another domain neither the
+button nor the key unlocks it (`leap auth whoami` shows the account), and that needs Tensorleap.
 
 ### L8. A 403 with `LICENSE_LIMIT`, or a Free Tier "Contact us" dialog
 **Cause:** a Free Tier limit: one project, Evaluate on at most 5,000 samples, or a push from a
@@ -372,11 +392,13 @@ shows where it waits: add it to the report.
 or `Main engine process ran out of memory. Minimize model/data memory usage or contact Tensorleap for support.`
 (the model and the main loop), and the worker variants
 `OOMKilled: Engine worker ran out of memory. …` / `Engine worker ran out of memory. Minimize data loader memory usage …`
-(the user's integration code: data loading, metrics, visualizers). The CLI can show the run
-FAILED with no reason while the run's details in the UI show this text.
-**Confirm:** `job-<id>/pods.txt` (the summary prints it): a pod's last state `OOMKilled`, exit
-code 137, and its memory limit. A `generic-process-…` pod is a worker, the run's Redis or a
-`streaming-handler-…` pod is F9, the run's remaining pod is the main process.
+(the user's integration code: data loading, metrics, visualizers). The run's error report
+(`job-<id>/info.txt`) and its details in the UI both show this text.
+**Confirm:** the pod's describe output (the summary prints it): its last state `OOMKilled`,
+exit code 137, and its memory limit. It is in `job-<id>/pods.txt` while the pod exists, and at
+the end of `job-<id>/logs.txt` once the run has ended. A `generic-process-…` pod is a worker,
+the run's Redis or a `streaming-handler-…` pod is F9, the run's remaining pod is the main
+process.
 **Fix:** PROJECT SETTINGS: Main → Engine Memory (GB) for the main process, Workers → Worker
 Memory (GB) for workers, or that tab's Auto-Settings on. Population Exploration and other light
 runs use Pop. Exp. Settings. Update Evaluate and visualization runs use Main's Engine Memory (GB)
@@ -444,9 +466,12 @@ storage, not from Kubernetes, is U3.)
 Often with `Error 111 connecting to redis…:6379. Connection refused.` Servers with one Redis per
 run (from mid-2026) say instead `OOMKilled: Process ran out of memory. Try increasing the process
 Memory limit by 25% and re-running the job.`, which they also give for a streaming handler (its
-fix: Streaming Handler → Streaming Handler Memory (GB)).
-**Confirm:** `job-<id>/pods.txt` (the summary prints it): the run's Redis pod last state
-`OOMKilled` at its memory limit, while the machine has room (not D2).
+fix: Streaming Handler → Streaming Handler Memory (GB)). Newer servers name the pod:
+`OOMKilled: The run's Redis ran out of memory. …` or `OOMKilled: The run's streaming handler ran
+out of memory. …`.
+**Confirm:** `job-<id>/pods.txt`, or the end of `job-<id>/logs.txt` once the run has ended (the
+summary prints it): the run's Redis pod last state `OOMKilled` at its memory limit, while the
+machine has room (not D2).
 **Cause:** the run's own Redis ran out of memory; a retry unchanged fails the same way.
 **Fix:** either more memory in PROJECT SETTINGS → Redis → Redis Memory (GB) (default 1 GB:
 double what the pod's limit shows), then **Continue Evaluate**; or a smaller batch size (in the
@@ -584,6 +609,8 @@ recommended), 16+ CPUs, 150 to 300 GB for the data directory.
 ## X. Airgapped servers
 
 ### X1. A run's pod can't pull its image (`ImagePullBackOff`, `ErrImagePull`)
+The run's error report says `Failed to pull the required Docker image. Please contact support if
+this persists.`
 **Cause:** the airgap pack lacks an image the server creates while running (in the field: the
 per-run Redis), so the first run that needs it fails. **Fix:** report it with the image name
 from the pod's describe and the pack's file name; Tensorleap re-packs it. Upgrading an airgapped

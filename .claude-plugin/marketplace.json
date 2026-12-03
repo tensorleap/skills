@@ -9,7 +9,7 @@
       "name": "integration",
       "source": "./dist/claude/integration",
       "description": "Tensorleap's AI-assistant skills for authoring and debugging Tensorleap integrations.",
-      "version": "0.6.1",
+      "version": "0.8.0",
       "author": {
         "name": "Tensorleap"
       },
@@ -20,7 +20,7 @@
       "name": "installer",
       "source": "./dist/claude/installer",
       "description": "Tensorleap's AI-assistant skill for installing, upgrading, and troubleshooting a Tensorleap server on your own machine.",
-      "version": "0.1.12",
+      "version": "0.1.16",
       "author": {
         "name": "Tensorleap"
       },
@@ -30,8 +30,8 @@
     {
       "name": "analysis",
       "source": "./dist/claude/analysis",
-      "description": "Tensorleap's AI-assistant skills for analyzing platform results: insights reports with evidence, sample visualizations, and action items.",
-      "version": "0.4.11",
+      "description": "Tensorleap's AI-assistant skills for analyzing platform results: insights reports with evidence, sample visualizations, and action items; and fixing the failure modes found, through a plan the user approves.",
+      "version": "0.6.0",
       "author": {
         "name": "Tensorleap"
       },
@@ -53,7 +53,7 @@
       "name": "troubleshooting",
       "source": "./dist/claude/troubleshooting",
       "description": "Tensorleap's AI-assistant skill for a Tensorleap server that stopped working: collects redacted evidence, finds the root cause in a field-sourced incident catalog, fixes it with your consent, and writes a support report when the fix needs a new release.",
-      "version": "0.1.0",
+      "version": "0.1.4",
       "author": {
         "name": "Tensorleap"
       },
