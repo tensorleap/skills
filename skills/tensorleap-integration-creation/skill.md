@@ -955,8 +955,8 @@ Add these one at a time, running after each:
       label, e.g. `"all"`. An average weighted by class size (sklearn's
       `weighted avg` F1) is not a ratio of sums: leave it out, as for a ranking.
     - A sample returns rows only for the labels it touches, and an empty list
-      when it touches none. Never `NaN`, and never a row that stands for
-      nothing.
+      when it touches none: the empty list is this key's `NaN` (rule 3), so
+      never a `NaN` row or a row that stands for nothing.
     - The key still takes its entry in `direction` and `compute_insights`.
   KPIs are overall metrics only: turn their insights off so they never drive
   failure modes or other insights. Like `direction`, `compute_insights` names
