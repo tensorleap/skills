@@ -262,6 +262,13 @@ carry the sample-level losses too, so both metric families can produce
 instance-level insights. Image-level and instance-level insights coexist in
 the same run; each is tagged with its latent space and population.
 
+## Model predictions as rows
+
+Instance rows here come from the **ground truth**. To add the model's own
+predictions — false positives, and with confidence mode its low-confidence
+boxes for Label Next and aggressor fixing — add the false-positive encoder on
+top of this surface: `false-positive-instances.md`.
+
 ## Guardrails
 
 - Both instance encoders **and** the element-instance preprocess, or none —
