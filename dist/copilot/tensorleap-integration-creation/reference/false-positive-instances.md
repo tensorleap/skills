@@ -30,10 +30,14 @@ returns a `List[ElementInstance]`:
     instance_metadata_types={"area": DatasetMetadataType.float})
 def fp_instances(sample_id: str, preprocess: PreprocessResponse,
                  predictions: Dict[str, np.ndarray]) -> List[ElementInstance]:
-    boxes, scores, classes = decode(predictions["detections"])   # one sample, no batch axis
-    boxes, scores, classes = postprocess(boxes, scores, classes,  # the model's own NMS + max_det
-                                         conf=0.01)                # ...then the floor
-    labeled = preprocess.state != DataStateType.unlabeled  # and not additional
+    raw = decode(predictions["detections"])                      # one sample, no batch axis
+    # Plain greedy per-class NMS with no top-k cap: only then does running it at the
+    # floor keep the boxes >= operating_threshold exactly as a run at the threshold
+    # would (rule 2 below). With a capped or non-greedy NMS, run it as the model is
+    # used and add the lower boxes without letting them compete.
+    boxes, scores, classes = greedy_nms(*raw, conf=0.01)
+    labeled = preprocess.state in (DataStateType.training, DataStateType.validation,
+                                   DataStateType.test)
     gt = gt_boxes(sample_id, preprocess) if labeled else None
     out = []
     for box, score, cls in zip(boxes, scores, classes):
@@ -219,5 +223,6 @@ assert {round(i.score, 4) for i in inst if i.score >= 0.25} == at_tau0_scores(si
 - Return candidates down to the floor on **all** states, matched included;
   floor after NMS / `max_det`.
 - `matched_gt` from the same matching rule as the detection metric.
-- Rectangle masks for boxes; a mask on every unlabeled / additional candidate.
+- Rectangle masks for boxes. `mask=None` only on a labeled state for a
+  matched or below-threshold candidate; a mask on every other candidate.
 - Declare FP metadata keys in `instance_metadata_types`.

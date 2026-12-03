@@ -828,8 +828,9 @@ Add these one at a time, running after each:
   `operating_threshold` (the score the model is used at) and `candidate_floor`
   (strictly below it) so Tensorleap also gets the model's **low-confidence
   boxes** for Label Next and aggressor fixing. How far below the threshold they
-  are kept depends on the unlabeled pool's size (all of it up to 100K images,
-  nothing below the threshold above 5M), and the ones between the adaptive
+  are kept depends on the unlabeled pool's size (down to the floor up to 500K
+  images, at most 300 per image; only down to the adaptive threshold up to 5M;
+  nothing below the threshold above that), and the ones between the adaptive
   threshold and the operating threshold are used by fixing and Label Next but
   **not shown** in the sample table, dashboards or insights. See
   `.tensorleap/reference/false-positive-instances.md` (code-loader ≥ 1.0.220 for
