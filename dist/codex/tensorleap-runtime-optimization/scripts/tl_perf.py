@@ -1577,6 +1577,20 @@ def _load_worker(plan, result):
     return integ
 
 
+
+def _metric_caller(loader, kind, name):
+    """The loader call for a metric/loss. An element-instance metric (tensorleap_custom_instances_metric) is
+    registered apart from the sample metrics and runs through run_instance_metric, as the engine runs it."""
+    if kind != "metric":
+        return loader.run_custom_loss
+    try:
+        if name in loader._instance_metric_handler_by_name():
+            return loader.run_instance_metric
+    except Exception:
+        pass
+    return loader.run_metric
+
+
 def _run_scored_handlers(integ, handlers, state, rows, inputs, gts, preds, recorder, unsupported,
                          on_output=None):
     import numpy as np
@@ -1590,7 +1604,7 @@ def _run_scored_handlers(integ, handlers, state, rows, inputs, gts, preds, recor
             if not exc.gt_missing:
                 unsupported["%s:%s" % (kind, name)] = str(exc)
             continue
-        call = integ.loader.run_metric if kind == "metric" else integ.loader.run_custom_loss
+        call = _metric_caller(integ.loader, kind, name)
         if recorder is not None:
             recorder.set(kind, row_key(state, rows[0][0]), rows=len(rows))
         with working_dir(integ.root), captured_stdout():
@@ -3646,7 +3660,7 @@ def _batch_support(integ, lm, specs, pool):
             key = "%s:%s" % (kind, name)
             try:
                 tensors = {arg: resolve_arg(t, s, inputs, gts, preds) for arg, (t, s) in args.items()}
-                call = integ.loader.run_metric if kind == "metric" else integ.loader.run_custom_loss
+                call = _metric_caller(integ.loader, kind, name)
                 with working_dir(integ.root), captured_stdout():
                     out = call(name, np.array([r[0] for r in rows]), integ.states[state], tensors)
                 status[key] = "ok" if _has_batch_dim(out, 2) else "returns no per-sample batch dimension"

@@ -242,3 +242,25 @@ class HelperTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MetricCallerTest(unittest.TestCase):
+    """Instance metrics are not in the sample-metric registry: run_metric would raise KeyError."""
+
+    class Loader:
+        def run_metric(self, *a): return "metric"
+        def run_instance_metric(self, *a): return "instance"
+        def run_custom_loss(self, *a): return "loss"
+        def _instance_metric_handler_by_name(self): return {"instance_iou": object()}
+
+    def test_routes_by_registry(self):
+        loader = self.Loader()
+        self.assertEqual(tl_perf._metric_caller(loader, "metric", "instance_iou")(), "instance")
+        self.assertEqual(tl_perf._metric_caller(loader, "metric", "accuracy")(), "metric")
+        self.assertEqual(tl_perf._metric_caller(loader, "loss", "ce")(), "loss")
+
+    def test_older_code_loader_without_instance_registry(self):
+        class OldLoader:
+            def run_metric(self, *a): return "metric"
+            def run_custom_loss(self, *a): return "loss"
+        self.assertEqual(tl_perf._metric_caller(OldLoader(), "metric", "accuracy")(), "metric")
