@@ -107,10 +107,27 @@ Proves: no args, returns `list[PreprocessResponse]`, each element valid. Does NO
 yet prove training+validation both exist, positive lengths, or first-sample
 fetch — those come after `integration_test` reaches `leap_binder.check()`.
 
-`sample_ids` must be **unique strings**. If the natural ids aren't unique (or
-aren't strings), use the row index: `df.index.astype(str).tolist()`. Read the
+`sample_ids` must be a plain Python **list** of unique ids (a tuple or `range`
+also works). Ids are `str` by default; int ids need `sample_id_type=int`
+(instance mode needs str ids: `element-instances.md`). Convert NumPy and pandas
+containers with `.tolist()`: `list(array)` keeps NumPy scalars (`np.int64`),
+which code-loader >= 1.0.215 rejects. If the natural ids aren't unique, use the
+row index: `df.index.astype(str).tolist()`, or `df.index.tolist()` with
+`sample_id_type=int`. Read the
 dataset from a **config-driven data root** (it is a mount point on the platform),
 not a hardcoded one.
+
+If preprocess returns a `DataStateType.additional` subset and the user says it
+is labeled (skill.md, Authoring order step 2), keep it out of the labeling
+candidates in `leap_integration.py`:
+
+```python
+from code_loader import leap_binder
+from code_loader.contract.responsedataclasses import LeapAnalysisConfiguration  # code-loader >= 1.0.216
+
+leap_binder.leap_analysis_configuration = LeapAnalysisConfiguration(
+    use_additional_set_as_unlabeled_candidate=False)
+```
 
 For a **remote store** (S3, Elasticsearch, …) `preprocess` **lists** the data and
 stores a **pointer per sample** — the key/URI, not the bytes — in

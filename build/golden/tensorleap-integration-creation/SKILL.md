@@ -552,10 +552,29 @@ order:
    one-line entry-file `__main__` to confirm imports resolve and the exit hook
    attaches.
 2. `@tensorleap_preprocess` (in `preprocess.py`) — return `list[PreprocessResponse]`
-   with explicit `state=` and real `sample_ids` (unique strings; use the row index
-   as the id if natural ids aren't unique), applying the config-driven
-   per-split-balanced `sample_limit_per_split`. Call it directly from `__main__`
+   with explicit `state=` and real, unique `sample_ids` (use the row index as the
+   id if natural ids aren't unique), applying the config-driven
+   per-split-balanced `sample_limit_per_split`. `sample_ids` must be a plain
+   Python list: call `.tolist()` on a NumPy array or pandas Index (`list(array)`
+   keeps NumPy scalars, which code-loader >= 1.0.215 rejects). Ids are `str` by
+   default; int ids need `sample_id_type=int` (not in instance mode — see
+   `reference/element-instances.md`). Call it directly from `__main__`
    and run.
+   **Additional set — a required question.** A subset with
+   `state=DataStateType.additional` is a labeling candidate on the platform by
+   default (Label Next, Unlabelled Data, aggressor fixing). If this preprocess
+   returns one, ask the user whether it is really unlabeled data, and act on the
+   answer:
+   - labeled → set `leap_binder.leap_analysis_configuration =
+     LeapAnalysisConfiguration(use_additional_set_as_unlabeled_candidate=False)`
+     (code-loader >= 1.0.216; if a configuration is already set, add the field
+     to it; snippet in `reference/authoring-order.md`, Step 2);
+   - unlabeled → leave it unset;
+   - partly labeled → suggest a split: move the unlabeled part into the
+     `unlabeled` subset (merge it into an existing one — each state appears
+     once) and keep the labeled part `additional` with the flag off;
+   - unsure → leave it unset and tell the user those samples will appear as
+     labeling candidates.
 3. Inspect the model I/O contract (input names, dtypes, shapes without batch
    dim, output count/meaning, required labels) before writing the loader, and
    run the **batch-truth check** (`reference/authoring-order.md`, Step 3): a

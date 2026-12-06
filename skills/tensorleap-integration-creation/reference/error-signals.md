@@ -39,7 +39,14 @@ run (or in `tl_check.py` output) to its row, apply the fix, then re-run.
 | `Element #… should be a PreprocessResponse` | Construct proper `PreprocessResponse` instances. |
 | `should not contain duplicate PreprocessResponse objects` | Build distinct subset objects. |
 | `length is deprecated, please use sample_ids instead.` | Don't set `length`; return real `sample_ids`. |
-| `Sample id should be of type str. Got: …` | Make `sample_ids` homogeneous strings. |
+| `PreprocessResponse.sample_ids should be a list. Got: …` | Pass a list: `.tolist()` on a NumPy array or pandas Index (e.g. `df.index.tolist()`); a tuple or `range` also works. Not `list(array)`: it keeps NumPy scalars. Int ids also need `sample_id_type=int`. |
+| `Sample id should be of type str. Got: <class 'int'>` | Int ids: pass `sample_id_type=int` (not in instance mode — `element-instances.md`), or convert to str (`df.index.astype(str).tolist()`). |
+| `Sample id should be of type … Got: <class 'numpy.…'>` | NumPy values (from `list(array)` or iterating an array): build the ids with `.tolist()`; grouped ids: `[g.tolist() for g in groups]`. |
+| `Sample id should be of type int. Got: <class 'str'>` | `sample_id_type=int` with str ids: drop `sample_id_type`, or pass int ids. |
+| `Each group in a grouped PreprocessResponse must be a non-empty list. Got: …` | Grouped ids: make every group a non-empty Python list (`.tolist()` on a NumPy group; drop empty groups). The id type comes from the first id; don't set `sample_id_type`. |
+| `Sample id should be of type str or int. Got: …` | Grouped ids whose first id is not a Python str or int (often a NumPy scalar): `[g.tolist() for g in groups]`. Grouped ids take their type from the first id; `sample_id_type` is ignored for them. |
+| `PreprocessResponse.sample_id_type should be str or int. Got: …` | Pass the type `str` or `int`, not a string such as `"int"`. |
+| `Inconsistent PreprocessResponse: length=… but sample_ids implies …` | Don't pass `length` with `sample_ids`. |
 | `PreprocessResponse.state must be of type DataStateType` | Use the `DataStateType` enum, not a string. |
 | `Duplicate state … in preprocess results` | Each state may appear once. |
 | `Training data is required` / `Validation data is required` | Add the missing subset. |
@@ -112,6 +119,7 @@ run (or in `tl_check.py` output) to its row, apply the fix, then re-run.
 | `Integration test is only allowed to call Tensorleap decorators …` | Move all arithmetic/library/Python logic into decorated functions. |
 | `'TempMapping' object is not subscriptable` | A prediction was indexed/sliced more than once in the test body — keep only the single `model.run(None, ...)[i]`; move further slicing into a decorated function. |
 | `Successful!` (older code-loader only) | First-sample check passed. Not a verdict: read the readiness line instead. |
+| `leap_analysis_configuration.use_additional_set_as_unlabeled_candidate must be True, False or None, got …` | Use a real bool (`False`), not `"false"` or `0` (raised at `leap_binder.check()`; needs code-loader >= 1.0.216). |
 
 When the mapping rerun fails, code_loader can mask the real exception (it raises
 a string, surfacing as `TypeError: exceptions must derive from BaseException`)
