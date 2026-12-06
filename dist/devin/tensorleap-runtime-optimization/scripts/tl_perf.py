@@ -901,6 +901,8 @@ def iter_registry():
         yield h, "metadata", h.name
     for h in getattr(sc, "metrics", None) or []:
         yield h, "metric", h.metric_handler_data.name
+    for h in getattr(sc, "instance_metrics", None) or []:   # tensorleap_custom_instances_metric
+        yield h, "metric", h.metric_handler_data.name
     for h in getattr(sc, "custom_loss_handlers", None) or []:
         yield h, "loss", h.custom_loss_handler_data.name
     for h in getattr(sc, "visualizers", None) or []:
@@ -3637,6 +3639,15 @@ def _has_batch_dim(out, batch):
     return bool(arrays) and all(a.shape[0] == batch for a in arrays)
 
 
+def _instance_metric_has_batch_dim(out, batch):
+    """An instance metric returns {instance index: 1-D array with one value per sample}. Samples
+    without objects give {}, which is still a valid batched result."""
+    import numpy as np
+    if not isinstance(out, dict):
+        return False
+    return all(np.asarray(v).ndim >= 1 and len(v) == batch for v in out.values())
+
+
 def _batch_support(integ, lm, specs, pool):
     """Run every wired metric/loss on a batch of 2 real samples: they must accept a batch."""
     import numpy as np
@@ -3663,7 +3674,9 @@ def _batch_support(integ, lm, specs, pool):
                 call = _metric_caller(integ.loader, kind, name)
                 with working_dir(integ.root), captured_stdout():
                     out = call(name, np.array([r[0] for r in rows]), integ.states[state], tensors)
-                status[key] = "ok" if _has_batch_dim(out, 2) else "returns no per-sample batch dimension"
+                check = _instance_metric_has_batch_dim if call == getattr(integ.loader, "run_instance_metric", None) \
+                    else _has_batch_dim
+                status[key] = "ok" if check(out, 2) else "returns no per-sample batch dimension"
             except Unsupported as exc:
                 status[key] = "skipped: %s" % exc
             except Exception as exc:
