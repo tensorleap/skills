@@ -6,7 +6,7 @@ description: >
   failure mode, improve a failing insight, or decide what to do after a
   Tensorleap analysis.
 group: tensorleap
-version: 0.2.0
+version: 0.2.1
 globs: ["leap.yaml"]
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -369,9 +369,12 @@ preprocessing mismatch, a poor checkpoint rule. One or two candidates.
   best recipe on one classification dataset. Present it as a suggested
   practice, not a proven one.
 - The platform's to-label list is the base and is presented as a Tensorleap
-  result. View the picks. Thin near-duplicates by scene, time, camera or
-  source; refill from the next ranks; report how many were thinned and by
-  which field. You may add picks; mark each row `platform` or `agent`.
+  result: the insight's `fixing_samples.csv` rows marked `recommended` in
+  its `suggestion` column (every row when the file has no such column).
+  View the picks. Thin near-duplicates by scene, time, camera or source;
+  refill from the next ranks, the `additional` rows in file order; report
+  how many were thinned and by which field. You may add picks; mark each
+  row `platform` or `agent`.
 - Zero to label: the platform searched one latent space and found no
   candidates precise enough. It does not mean the pool has none. Raise the
   insight as "needs targeted labeling" and say this. It may also go to A.4.

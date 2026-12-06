@@ -11,7 +11,7 @@ description: >
   report to the project's Reports tab, with evidence, the samples behind
   each finding, and concrete action items for an ML engineer.
 group: tensorleap
-version: 0.6.1
+version: 0.6.2
 globs: ["leap.yaml"]
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
