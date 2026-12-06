@@ -179,6 +179,29 @@ finally:
 | `cannot import name 'GlobalKpiElement'` | The env's code-loader is older than 1.0.223. Upgrade it in the project env; if it can't be upgraded, leave the global KPI out (skill.md **KPIs**). |
 | `a GlobalKpiElement needs a str label, a finite numerator and a finite denominator that is not negative` | Use the class name as the label, not its index. A sample with nothing to count returns no row, not a `NaN` one. |
 
+## False-positive instances / confidence mode
+
+See `false-positive-instances.md`. Every encoder message starts with
+`tensorleap_false_positive_instances_encoder validation failed:`.
+
+| Signal | Fix |
+|---|---|
+| `candidate_floor is required when operating_threshold is declared.` / `candidate_floor should be a finite float below operating_threshold` / `candidate_floor requires operating_threshold.` | Declare both, with `candidate_floor < operating_threshold`. |
+| `… should have a finite float score (call .item() on a tensor)` | Set `score=float(...)` on every candidate; no NaN. |
+| `score … of element … is below candidate_floor` | Apply the floor in the encoder (after NMS / `max_det`), or lower `candidate_floor`. |
+| `matched_gt of element … should be a bool on the training state` (or validation / test) | Set `matched_gt=bool(...)` on labeled states with the detection metric's matching rule. |
+| `mask of element … is None. mask may be None only for calibration-only candidates …` | Give a mask to every unmatched candidate ≥ the threshold, and to every unlabeled / additional candidate. |
+| `tensorleap_false_positive_instances_encoder warning: the returned instances are not sorted by score` | Harmless (Tensorleap sorts); sort by descending score to silence it. |
+| `tensorleap_false_positive_instances_encoder requires a tensorleap_false_positive_empty_gt for every ground truth encoder. Missing for: […]` | Add `@tensorleap_false_positive_empty_gt("<gt name>")` for each listed GT. |
+| `tensorleap_false_positive_empty_gt names […] do not match any registered ground truth encoder. Registered ground truth encoders: […]` | Each `@tensorleap_false_positive_empty_gt(name)` must use the exact name of a `@tensorleap_gt_encoder`; fix the typo or remove the extra one. |
+| `tensorleap_false_positive_empty_gt for '…' returned shape …, but the ground truth encoder returns shape …` | Return the GT encoder's exact shape (its padded "no objects" array). |
+| `instance_metrics key … is not the name of a registered tensorleap_custom_instances_metric` | Use only registered instance-metric names in `ElementInstance.instance_metrics`. |
+| `tensorleap_false_positive_custom_latent_space validation failed: '…' is not an instance custom latent space` | Name a `@tensorleap_instance_custom_latent_space`. |
+| `only one tensorleap_false_positive_instances_encoder can be defined` | Merge into one FP encoder. |
+| Evaluate message: `… so low-confidence boxes are not used in this evaluation.` / `… down to the adaptive threshold only.` | Not an integration bug: the unlabeled pool is above a size tier. Relay it. |
+| Evaluate warning: `Low-confidence boxes of … could not be stored … Run a new full evaluation to restore them.` | Not an integration bug: re-run a full evaluation. |
+| Fewer FP rows in the UI than candidates returned | Expected: boxes between the adaptive and the operating threshold are kept only for Label Next and aggressor fixing. |
+
 ## Legacy-binder compatibility
 
 | Signal | Fix |

@@ -215,7 +215,8 @@ clutter the customer's repo:
   sibling model file exposing its layer.
 - **`tensorleap/instances.py`** — the element-instance surface, when instance
   mode is used (see **Optional surfaces**): the instance length + masks
-  encoders, instance metrics, and the instance custom latent space.
+  encoders, instance metrics, and the instance custom latent space; and the
+  false-positive encoder with its empty GTs, when it is added.
 
 The `tensorleap/` component files must be covered by `leap.yaml`'s `include` (e.g.
 `tensorleap/**`), along with `leap_integration.py` and `requirements.txt` at root.
@@ -605,6 +606,11 @@ order:
    preprocess to `@tensorleap_element_instance_preprocess`, add the instance
    encoders, then instance metrics / metadata / latent space one at a time,
    running between each. Skip when the **Element instances gate** says DISABLED.
+11. **False-positive instances / confidence mode**, only after instance mode is
+   green and the model outputs scored objects
+   (`reference/false-positive-instances.md`): add the FP encoder with
+   `operating_threshold` + `candidate_floor` and one empty GT per GT encoder,
+   then check the contract on a training id and an unlabeled id.
 
 `load_model()` alone validates only model type and declared outputs. Useful
 validation starts when a real encoded sample flows into the model.
@@ -835,6 +841,30 @@ Add these one at a time, running after each:
        position, and need an explicit `direction`.
     3. The instance custom latent space is **sparse** — instance rows only; the
        sample-level pass skipping it ("no samples in latent space") is expected.
+- **False-positive instances and confidence mode** — on an instance project
+  whose model outputs scored objects (detection), turn the model's predictions
+  into rows with `@tensorleap_false_positive_instances_encoder`. Declare
+  `operating_threshold` (the score the model is used at) and `candidate_floor`
+  (strictly below it) so Tensorleap also gets the model's **low-confidence
+  boxes** for Label Next and aggressor fixing. How far below the threshold they
+  are kept depends on the unlabeled pool's size (down to the floor up to 500K
+  images, at most 300 per image up to 100K and 100 above; only down to the
+  adaptive threshold up to 5M;
+  nothing below the threshold above that), and the ones between the adaptive
+  threshold and the operating threshold are used by fixing and Label Next but
+  **not shown** in the sample table, dashboards or insights. See
+  `reference/false-positive-instances.md` (code-loader ≥ 1.0.220 for
+  confidence mode, not checked by preflight).
+  Non-negotiable:
+    1. One `@tensorleap_false_positive_empty_gt` **per GT encoder**, shaped
+       exactly like it — `check_dataset` fails otherwise.
+    2. In confidence mode return **every** candidate down to the floor on
+       **every** state, matched ones included, each with a `score`, and on
+       labeled states a `matched_gt` from the detection metric's own matching
+       rule. Filtering at the threshold leaves nothing to calibrate from.
+    3. Apply the floor **after** the model's NMS and `max_det`: the boxes at or
+       above the threshold must be exactly what the model produces there.
+    4. For box detectors, return the filled box rectangle as the mask.
 - **Metrics / custom loss** — return a **batch-aligned 1D array (one value per
   sample)**, not a single scalar. Give a metric its `direction`
   (`MetricDirection.Upward`/`Downward`). A metric/loss must **discriminate
