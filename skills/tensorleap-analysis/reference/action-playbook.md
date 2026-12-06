@@ -35,6 +35,35 @@ sequence it ("after the label audit"), never omit it. This binds every insight t
 (a sub-based card cites its parent's payload); an insight ignored through
 the coherence gate is instead handled by its archive suggestion in Notes.
 
+**The unlabeled pool, and the platform's picks.**
+- The pool the platform picks from is the version's `unlabeled` samples plus
+  its `additional` set, by default (Label Next draws from the same pool).
+  Synthetic samples (added by a synthetic-data run) are never in it. An
+  integration that sets
+  `leap_analysis_configuration.use_additional_set_as_unlabeled_candidate=False`
+  leaves the additional set out. Real additional samples alone are a pool,
+  unless the integration opts out: never say such a version has no unlabeled
+  data. When the picks come from the additional set (the fixing csv's
+  `state` column), say so.
+- `additional` has two meanings in `fixing_samples.csv`. The `state` column
+  is the sample's data split. The `suggestion` column says whether the row
+  is in the platform's selection (`recommended`) or ranks past its
+  per-insight cap (`additional`). A `recommended` row is a pick whatever its
+  `state`.
+- A train aggressor (`is_train_aggressor`) can carry a payload on newer
+  platforms: samples to label, and always 0 to acquire. The payload is
+  expected. Its 0 to acquire is set by the platform for every train
+  aggressor and does not mean that enough samples were selected. It changes
+  neither check 1, the branch check 1 leads to, nor the lever. The rule
+  above still lists its numbers on the card.
+- No `aggressor_fixing` payload: the platform listed no picks (no unlabeled
+  pool, the additional set excluded from it, or an older platform). Never
+  say it searched and found none. A payload with 0 to label is different:
+  there the platform searched and found no candidates precise enough. A
+  payload that counts samples to label while its `fixing_csv` is missing
+  (Free Tier, or listed under the export's `skipped`) has picks; say the
+  list was withheld.
+
 **The csv is the failing group.** `samples.csv` holds exactly the samples
 the platform flagged (the digest pre-counts them as `population.samples`).
 They are not proof of failure: when their loss or
@@ -92,8 +121,9 @@ also recommend rebalancing the splits.
     `num_of_samples_to_acquire`; the insight's `files.fixing_csv`
     (`fixing_samples.csv`) lists the selected samples in rank order. When
     it has a `suggestion` column, only the `recommended` rows are the
-    selection (`num_of_samples_to_label` counts them); `additional` rows are
-    the next ranks past the platform's per-insight cap, not part of it. A
+    selection (`num_of_samples_to_label` counts them); rows whose `suggestion`
+    is `additional` are the next ranks past the platform's per-insight cap,
+    not part of it (a `state` of `additional` is the data split, above). A
     file without the column is all selection.
     - Enough selected → **label the selected samples** (name the count).
     - Not enough → **label what's available**, plus **collect more real

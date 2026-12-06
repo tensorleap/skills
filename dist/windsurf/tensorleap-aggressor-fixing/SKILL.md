@@ -159,7 +159,7 @@ question necessary, and say which finding.
   the picked findings (`toLabel` in `fixing.json`): "Tensorleap suggests
   about N samples to label for the findings you picked. Can you label N,
   fewer, or more?" The plan (section 7) splits the budget by target.
-  If more is possible and there is unlabeled data, offer to add Label Next
+  If more is possible and there is an unlabeled pool (A.3), offer to add Label Next
   picks. If you believe the hybrid suits this case better, recommend it
   and say why (A.3).
 - Only if section 2 found it: how the analyzed subset was drawn, and whether
@@ -248,7 +248,7 @@ input. Say what you checked and what you could not. Then say what is still
 on the table: Label Next (if there is an unlabeled pool and a labeling
 budget), and global post-processing (A.2 A) if you think it may work in this
 case. Say plainly that these aim at a global-only win (Reference B), not at
-the failure modes. With no unlabeled data, the last step is a model change
+the failure modes. With no unlabeled pool (A.3), the last step is a model change
 (A.4): a specific one, or knowledge distillation. Stop only when none
 applies.
 
@@ -351,6 +351,18 @@ preprocessing mismatch, a poor checkpoint rule. One or two candidates.
 
 - Guideline: insights that are not training aggressors, or whose members are
   under about 5 % of training.
+  - A training aggressor stays outside this guideline. On newer platforms it
+    can still carry the platform's samples to label, always with 0 to
+    acquire; that is expected, and the 0 does not mean enough were found. If
+    you use them, handle them like any insight's (the rows below: view,
+    thin, refill).
+- The unlabeled pool, for the platform's picks and for Label Next, is the
+  version's `unlabeled` samples plus its `additional` set, by default.
+  Synthetic samples (added by a synthetic-data run) are never in it. An
+  integration that sets
+  `leap_analysis_configuration.use_additional_set_as_unlabeled_candidate=False`
+  leaves the additional set out (check `tl_get_integration_code`). Real
+  additional samples alone are a pool, unless the integration opts out.
 - Use the labeling budget from the intake (section 3). Choose first and give
   the reason: only the to-label picks for the target groups, only Label Next,
   or both (the hybrid). Label Next needs an unlabeled pool. It ranks by
@@ -361,7 +373,10 @@ preprocessing mismatch, a poor checkpoint rule. One or two candidates.
   result: the insight's `fixing_samples.csv` rows marked `recommended` in
   its `suggestion` column (every row when the file has no such column).
   View the picks. Thin near-duplicates by scene, time, camera or source;
-  refill from the next ranks, the `additional` rows in file order; report
+  refill from the next ranks, the rows whose `suggestion` is `additional`,
+  in file order (the `state` column can also say `additional`: that is the
+  sample's data split, and a `recommended` row with that state is one of
+  the platform's picks); report
   how many were thinned and by which field. You may add picks; mark each
   row `platform` or `agent`.
 - Zero to label: the platform searched one latent space and found no
@@ -369,6 +384,13 @@ preprocessing mismatch, a poor checkpoint rule. One or two candidates.
   insight as "needs targeted labeling" and say this. It may also go to A.4.
   Expanding the list with fetch similar is untested; do not do it as a
   default. Use it only when the failure mode looks very coherent.
+- No `aggressor_fixing` payload on the insight (`insights.json`): the
+  platform listed no picks (no unlabeled pool, the additional set excluded
+  from it, or an older platform). Do not say it searched and found none.
+  The zero-to-label line above is only for a payload whose count is 0. A
+  payload that counts samples to label while its `fixing_samples.csv` is
+  missing (listed under the export's `skipped`) is neither: the list was
+  withheld.
 - For a sub-insight, take the picks from its `aggressor_fixing` list,
   not from its Analyze view, which does not show them (reported bug).
 - The output is a labeling list. Training waits for the labels, and new labels
@@ -395,7 +417,7 @@ you can back with a stated mechanism on a cause you verified on samples.
   architecture change. Propose them like any lever, with the mechanism and
   the cost (usually a from-scratch retrain), and run them once the user
   approves. Compare against a from-scratch retrain of the current recipe.
-- **A model change, when there is no unlabeled data.** The last step of the
+- **A model change, when there is no unlabeled pool (A.3).** The last step of the
   ladder. Name the exact change, never "a bigger model": the S variant to L,
   ResNet-50 to ResNet-101, YOLOv3 to YOLO11. Knowledge distillation from a
   larger model is also on the table. It is a protocol change (section 7).
