@@ -38,10 +38,14 @@ the coherence gate is instead handled by its archive suggestion in Notes.
 **The unlabeled pool, and the platform's picks.**
 - The pool the platform picks from is the version's `unlabeled` samples plus
   its `additional` set, by default (Label Next draws from the same pool).
-  Synthetic samples (added by a synthetic-data run) are never in it. An
-  integration that sets
+  The samples a synthetic-data run added (`tl_get_synthetic` gives each
+  run's `samplesAdded`) are never candidates; an additional set the
+  integration's preprocess declares is. A version whose only additional
+  samples came from synthetic runs has no pool from them. An integration
+  that sets
   `leap_analysis_configuration.use_additional_set_as_unlabeled_candidate=False`
-  leaves the additional set out. Real additional samples alone are a pool,
+  leaves the additional set out (the integration code shows it:
+  `tl_get_integration_code`). Real additional samples alone are a pool,
   unless the integration opts out: never say such a version has no unlabeled
   data. When the picks come from the additional set (the fixing csv's
   `state` column), say so.
@@ -50,12 +54,12 @@ the coherence gate is instead handled by its archive suggestion in Notes.
   is in the platform's selection (`recommended`) or ranks past its
   per-insight cap (`additional`). A `recommended` row is a pick whatever its
   `state`.
-- A train aggressor (`is_train_aggressor`) can carry a payload on newer
-  platforms: samples to label, and always 0 to acquire. The payload is
-  expected. Its 0 to acquire is set by the platform for every train
-  aggressor and does not mean that enough samples were selected. It changes
-  neither check 1, the branch check 1 leads to, nor the lever. The rule
-  above still lists its numbers on the card.
+- A group the platform flags (`is_train_aggressor`) can carry a payload on
+  newer platforms: samples to label, and always 0 to acquire. The payload is
+  expected. For a group check 1 calls a train aggressor, nothing changes:
+  check 1, its branch and the lever stay as they are, and the rule above
+  still lists its numbers on the card. For a group check 1 clears, label its
+  selected samples (name the count) and recommend no acquisition.
 - No `aggressor_fixing` payload: the platform listed no picks (no unlabeled
   pool, the additional set excluded from it, or an older platform). Never
   say it searched and found none. A payload with 0 to label is different:

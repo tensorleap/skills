@@ -362,15 +362,21 @@ preprocessing mismatch, a poor checkpoint rule. One or two candidates.
 
 - Guideline: insights that are not training aggressors, or whose members are
   under about 5 % of training.
-  - A training aggressor stays outside this guideline. On newer platforms it
-    can still carry the platform's samples to label, always with 0 to
-    acquire; that is expected, and the 0 does not mean enough were found. If
-    you use them, handle them like any insight's (the rows below: view,
-    thin, refill).
+  - An insight with `trainAggressor` true in `fixing.json` (the analysis's
+    check 1) stays outside this guideline. On newer platforms it can still
+    carry the platform's samples to label, always with 0 to acquire; that is
+    expected, and the 0 does not mean enough were found. If you use them,
+    handle them like any insight's (the rows below: view, thin, refill). An
+    insight the platform flags (`is_train_aggressor`) but the analysis
+    cleared (`trainAggressor` false) is inside it: label its samples and
+    plan no acquisition.
 - The unlabeled pool, for the platform's picks and for Label Next, is the
   version's `unlabeled` samples plus its `additional` set, by default.
-  Synthetic samples (added by a synthetic-data run) are never in it. An
-  integration that sets
+  The samples a synthetic-data run added (`tl_get_synthetic` gives each
+  run's `samplesAdded`) are never candidates; an additional set the
+  integration's preprocess declares is. A version whose only additional
+  samples came from synthetic runs has no pool from them. An integration
+  that sets
   `leap_analysis_configuration.use_additional_set_as_unlabeled_candidate=False`
   leaves the additional set out (check `tl_get_integration_code`). Real
   additional samples alone are a pool, unless the integration opts out.

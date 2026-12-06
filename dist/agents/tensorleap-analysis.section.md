@@ -572,8 +572,9 @@ a Free Tier server (Step 1). For each Failure Mode, after the playbook walk:
   can fix, and the platform found samples to label); a
   training change (augmentation, oversampling, a loss term, a specific model
   change).
-  A training aggressor's samples to label (newer platforms list them) do not
-  by themselves make more data its lever; only the held-out case above can.
+  For a training aggressor (playbook check 1), samples to label (newer
+  platforms list them) do not by themselves make more data the lever; only
+  the held-out case above can.
 - **Fixability**, one chip, exactly one of these four: `Quick fix` (labels or
   a cheap check explain it), `Fix with data` (more data is the lever and
   there are samples to label), `Fix with training` (a training change is the
