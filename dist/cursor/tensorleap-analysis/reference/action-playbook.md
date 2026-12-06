@@ -29,7 +29,7 @@ insight carries the payload (the Insights panel shows its Aggressor Fixing
 button), the card's "Do next" MUST include the platform's suggestion with
 its numbers, the samples to label and/or to acquire, regardless of which
 branch your diagnosis takes (template, card item 9; the digest's
-`files.fixing_csv` holds that selection, and the reader reaches it on the
+`files.fixing_csv` holds that selection (its `recommended` rows, below), and the reader reaches it on the
 platform through the card's Open proof button). Your judgment may rank or
 sequence it ("after the label audit"), never omit it. This binds every insight that has a card
 (a sub-based card cites its parent's payload); an insight ignored through
@@ -90,7 +90,11 @@ also recommend rebalancing the splits.
     already selected: `num_of_samples_to_label` (chosen via similarity
     search near the cluster, precision-bounded) and
     `num_of_samples_to_acquire`; the insight's `files.fixing_csv`
-    (`fixing_samples.csv`) lists the selected samples.
+    (`fixing_samples.csv`) lists the selected samples in rank order. When
+    it has a `suggestion` column, only the `recommended` rows are the
+    selection (`num_of_samples_to_label` counts them); `additional` rows are
+    the next ranks past the platform's per-insight cap, not part of it. A
+    file without the column is all selection.
     - Enough selected → **label the selected samples** (name the count).
     - Not enough → **label what's available**, plus **collect more real
       data** matching the cluster's metadata profile, or **use/create a
