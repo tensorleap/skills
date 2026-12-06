@@ -108,8 +108,10 @@ yet prove training+validation both exist, positive lengths, or first-sample
 fetch — those come after `integration_test` reaches `leap_binder.check()`.
 
 `sample_ids` must be a plain Python **list** of unique ids (a tuple or `range`
-also works). Ids are `str` by default; int ids need `sample_id_type=int`
-(instance mode needs str ids: `element-instances.md`). Convert NumPy and pandas
+also works). Ids are `str` by default; int ids need `sample_id_type=int` on
+every subset, including what `@tensorleap_unlabeled_preprocess` returns (mixed
+types fail with `Different id types in preprocess results`; instance mode needs
+str ids: `element-instances.md`). Convert NumPy and pandas
 containers with `.tolist()`: `list(array)` keeps NumPy scalars (`np.int64`),
 which code-loader >= 1.0.215 rejects. If the natural ids aren't unique, use the
 row index: `df.index.astype(str).tolist()`, or `df.index.tolist()` with
