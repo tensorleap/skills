@@ -111,8 +111,8 @@ fetch — those come after `integration_test` reaches `leap_binder.check()`.
 also works). Ids are `str` by default; int ids need `sample_id_type=int` on
 every subset, including what `@tensorleap_unlabeled_preprocess` returns (mixed
 types fail with `Different id types in preprocess results`). Instance mode needs
-str ids (`element-instances.md`), and so do simulations: the platform adds str
-synthetic ids to the additional subset. Convert NumPy and pandas
+str ids (`element-instances.md`), and so do simulations (`@tensorleap_simulation`):
+the platform adds str synthetic ids to the additional subset. Convert NumPy and pandas
 containers with `.tolist()`: `list(array)` keeps NumPy scalars (`np.int64`),
 which code-loader >= 1.0.215 rejects. If the natural ids aren't unique, use the
 row index: `df.index.astype(str).tolist()`, or `df.index.tolist()` with
@@ -130,7 +130,12 @@ that assigns `leap_analysis_configuration`: assigning a fresh
 would drop its other fields (`domain_gap_metadata`, `ignore_latent_spaces`, …).
 Put it at module level, not under `if __name__ == "__main__":` — the platform
 imports `leap_integration.py` without running `__main__`, so a flag set there
-reaches only the local run, and the platform's contract keeps `None`.
+reaches only `python leap_integration.py` (`tl_check.py` and the platform both
+skip `__main__`), and the platform's contract keeps `None`. Add it only on a
+server release ≥ 1.6.109 (code-loader >= 1.0.216): on older servers additional
+samples are never candidates, and their code-loader (≤ 1.0.215) rejects the
+field when the platform imports the module, so the push fails although the
+local check passes.
 
 ```python
 import dataclasses
