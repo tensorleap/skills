@@ -391,10 +391,11 @@ preprocessing mismatch, a poor checkpoint rule. One or two candidates.
   insight as "needs targeted labeling" and say this. It may also go to A.4.
   Expanding the list with fetch similar is untested; do not do it as a
   default. Use it only when the failure mode looks very coherent.
-- No `aggressor_fixing` payload on the insight (`insights.json`): the
-  platform listed no picks (no unlabeled pool, the additional set excluded
-  from it, or an older platform, which listed no picks for groups it flags
-  `is_train_aggressor`). Do not say it searched and found none.
+- A failure-mode insight with no `aggressor_fixing` payload
+  (`insights.json`): the platform listed no picks (no unlabeled pool, the
+  additional set excluded from it, or an older platform, which listed no
+  picks for groups it flags `is_train_aggressor`). Do not say it searched
+  and found none. Other insight types never carry a payload.
   The zero-to-label line above is only for a payload whose count is 0. A
   payload that counts samples to label while its `fixing_samples.csv` is
   missing (listed under the export's `skipped`) is neither: the list was
