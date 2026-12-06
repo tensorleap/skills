@@ -240,5 +240,55 @@ class HelperTest(unittest.TestCase):
         self.assertIsNone(tl_perf.static_batch_dim(Session([1, 3], [2, 3]), "onnxruntime"))
 
 
+
+class MetricCallerTest(unittest.TestCase):
+    """Instance metrics are not in the sample-metric registry: run_metric would raise KeyError."""
+
+    class Loader:
+        def run_metric(self, *a): return "metric"
+        def run_instance_metric(self, *a): return "instance"
+        def run_custom_loss(self, *a): return "loss"
+        def _instance_metric_handler_by_name(self): return {"instance_iou": object()}
+
+    def test_routes_by_registry(self):
+        loader = self.Loader()
+        self.assertEqual(tl_perf._metric_caller(loader, "metric", "instance_iou")(), "instance")
+        self.assertEqual(tl_perf._metric_caller(loader, "metric", "accuracy")(), "metric")
+        self.assertEqual(tl_perf._metric_caller(loader, "loss", "ce")(), "loss")
+
+    def test_older_code_loader_without_instance_registry(self):
+        class OldLoader:
+            def run_metric(self, *a): return "metric"
+            def run_custom_loss(self, *a): return "loss"
+        self.assertEqual(tl_perf._metric_caller(OldLoader(), "metric", "accuracy")(), "metric")
+
+
+class InstanceMetricBatchTest(unittest.TestCase):
+    """An instance metric returns {instance index: one value per sample}; {} means no objects."""
+
+    def test_empty_dict_is_ok(self):
+        self.assertTrue(tl_perf._instance_metric_has_batch_dim({}, 2))
+
+    def test_values_must_have_batch_length(self):
+        import numpy as np
+        self.assertTrue(tl_perf._instance_metric_has_batch_dim({0: np.zeros(2), 1: np.ones(2)}, 2))
+        self.assertFalse(tl_perf._instance_metric_has_batch_dim({0: np.zeros(1)}, 2))
+        self.assertFalse(tl_perf._instance_metric_has_batch_dim(np.zeros(2), 2))
+
+
+class InstanceMetricRegistryTest(unittest.TestCase):
+    """Instance metrics must be in iter_registry so they are timed and attributed."""
+
+    def test_instance_metrics_are_yielded(self):
+        from types import SimpleNamespace as NS
+        from unittest import mock
+        h = NS(metric_handler_data=NS(name="instance_iou"), function=lambda: None)
+        sc = NS(preprocess=None, inputs=[], ground_truths=[], metadata=[], metrics=[],
+                instance_metrics=[h], custom_loss_handlers=[], visualizers=[], custom_latent_space=None)
+        binder = NS(global_leap_binder=NS(setup_container=sc))
+        with mock.patch.dict(sys.modules, {"code_loader": NS(), "code_loader.inner_leap_binder": binder}):
+            self.assertIn((h, "metric", "instance_iou"), list(tl_perf.iter_registry()))
+
+
 if __name__ == "__main__":
     unittest.main()

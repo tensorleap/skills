@@ -901,6 +901,8 @@ def iter_registry():
         yield h, "metadata", h.name
     for h in getattr(sc, "metrics", None) or []:
         yield h, "metric", h.metric_handler_data.name
+    for h in getattr(sc, "instance_metrics", None) or []:   # tensorleap_custom_instances_metric
+        yield h, "metric", h.metric_handler_data.name
     for h in getattr(sc, "custom_loss_handlers", None) or []:
         yield h, "loss", h.custom_loss_handler_data.name
     for h in getattr(sc, "visualizers", None) or []:
@@ -1577,6 +1579,20 @@ def _load_worker(plan, result):
     return integ
 
 
+
+def _metric_caller(loader, kind, name):
+    """The loader call for a metric/loss. An element-instance metric (tensorleap_custom_instances_metric) is
+    registered apart from the sample metrics and runs through run_instance_metric, as the engine runs it."""
+    if kind != "metric":
+        return loader.run_custom_loss
+    try:
+        if name in loader._instance_metric_handler_by_name():
+            return loader.run_instance_metric
+    except Exception:
+        pass
+    return loader.run_metric
+
+
 def _run_scored_handlers(integ, handlers, state, rows, inputs, gts, preds, recorder, unsupported,
                          on_output=None):
     import numpy as np
@@ -1590,7 +1606,7 @@ def _run_scored_handlers(integ, handlers, state, rows, inputs, gts, preds, recor
             if not exc.gt_missing:
                 unsupported["%s:%s" % (kind, name)] = str(exc)
             continue
-        call = integ.loader.run_metric if kind == "metric" else integ.loader.run_custom_loss
+        call = _metric_caller(integ.loader, kind, name)
         if recorder is not None:
             recorder.set(kind, row_key(state, rows[0][0]), rows=len(rows))
         with working_dir(integ.root), captured_stdout():
@@ -3623,6 +3639,15 @@ def _has_batch_dim(out, batch):
     return bool(arrays) and all(a.shape[0] == batch for a in arrays)
 
 
+def _instance_metric_has_batch_dim(out, batch):
+    """An instance metric returns {instance index: 1-D array with one value per sample}. Samples
+    without objects give {}, which is still a valid batched result."""
+    import numpy as np
+    if not isinstance(out, dict):
+        return False
+    return all(np.asarray(v).ndim >= 1 and len(v) == batch for v in out.values())
+
+
 def _batch_support(integ, lm, specs, pool):
     """Run every wired metric/loss on a batch of 2 real samples: they must accept a batch."""
     import numpy as np
@@ -3646,10 +3671,12 @@ def _batch_support(integ, lm, specs, pool):
             key = "%s:%s" % (kind, name)
             try:
                 tensors = {arg: resolve_arg(t, s, inputs, gts, preds) for arg, (t, s) in args.items()}
-                call = integ.loader.run_metric if kind == "metric" else integ.loader.run_custom_loss
+                call = _metric_caller(integ.loader, kind, name)
                 with working_dir(integ.root), captured_stdout():
                     out = call(name, np.array([r[0] for r in rows]), integ.states[state], tensors)
-                status[key] = "ok" if _has_batch_dim(out, 2) else "returns no per-sample batch dimension"
+                check = _instance_metric_has_batch_dim if call == getattr(integ.loader, "run_instance_metric", None) \
+                    else _has_batch_dim
+                status[key] = "ok" if check(out, 2) else "returns no per-sample batch dimension"
             except Unsupported as exc:
                 status[key] = "skipped: %s" % exc
             except Exception as exc:
