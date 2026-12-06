@@ -354,12 +354,12 @@ preprocessing mismatch, a poor checkpoint rule. One or two candidates.
     expected, and the 0 does not mean enough were found. If you use them,
     handle them like any insight's (the rows below: view, thin, refill). An
     insight the platform flags (`is_train_aggressor`) but the analysis
-    cleared (`trainAggressor` false) is inside it: label its samples and
-    plan no acquisition.
+    cleared (`trainAggressor` false) is inside it; plan no acquisition for
+    it.
 - The unlabeled pool, for the platform's picks and for Label Next, is the
   version's `unlabeled` samples plus its `additional` set, by default.
-  The samples a synthetic-data run added (`tl_get_synthetic` gives each
-  run's `samplesAdded`) are never candidates; an additional set the
+  The samples a synthetic-data run added (`tl_get_synthetic` gives a run's
+  `samplesAdded`) are never candidates; an additional set the
   integration's preprocess declares is. A version whose only additional
   samples came from synthetic runs has no pool from them. An integration
   that sets

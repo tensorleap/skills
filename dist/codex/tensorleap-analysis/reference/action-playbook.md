@@ -38,8 +38,8 @@ the coherence gate is instead handled by its archive suggestion in Notes.
 **The unlabeled pool, and the platform's picks.**
 - The pool the platform picks from is the version's `unlabeled` samples plus
   its `additional` set, by default (Label Next draws from the same pool).
-  The samples a synthetic-data run added (`tl_get_synthetic` gives each
-  run's `samplesAdded`) are never candidates; an additional set the
+  The samples a synthetic-data run added (`tl_get_synthetic` gives a run's
+  `samplesAdded`) are never candidates; an additional set the
   integration's preprocess declares is. A version whose only additional
   samples came from synthetic runs has no pool from them. An integration
   that sets
@@ -58,8 +58,9 @@ the coherence gate is instead handled by its archive suggestion in Notes.
   newer platforms: samples to label, and always 0 to acquire. The payload is
   expected. For a group check 1 calls a train aggressor, nothing changes:
   check 1, its branch and the lever stay as they are, and the rule above
-  still lists its numbers on the card. For a group check 1 clears, label its
-  selected samples (name the count) and recommend no acquisition.
+  still lists its numbers on the card. At "Unlabeled data available?", a
+  group check 1 clears labels its selected samples (name the count), with no
+  acquisition.
 - No `aggressor_fixing` payload: the platform listed no picks (no unlabeled
   pool, the additional set excluded from it, or an older platform). Never
   say it searched and found none. A payload with 0 to label is different:
