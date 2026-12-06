@@ -1152,9 +1152,15 @@ refused → wait a minute and rerun it. If they have no such email and more than
    new run the same way.
 7. **Act on the watcher's `RESULT` line.**
    - **`FINISHED`** → the integration is done (on a Free Tier subsample, run
-     step 8 first). Tell the user, and offer the next step: a Tensorleap
-     analysis report of this version (the `tensorleap-analysis` skill). Start
-     it only if they say yes.
+     step 8 first). On a **Free Tier** server (the `License:` line, Deploy
+     step 1), the analysis report is what the user came for: record the run
+     (**Finish report**, its `skill_run` line only), tell the user in one
+     sentence that the integration is done and you are now preparing their
+     Tensorleap analysis report, and start the `tensorleap-analysis` skill on
+     this version right away, without asking. On any other server, tell the
+     user, and offer the next step: a Tensorleap analysis report of this
+     version (the `tensorleap-analysis` skill). Start it only if they say
+     yes.
    - **`FAILED`** (`stage=push` or `stage=evaluate`; `run_status` is `FAILED`,
      `STOPPED` or `TERMINATED`) → the watcher printed the run's `errorReport`,
      `hints` and the last log lines. Read the earliest real error (pull more with
@@ -1207,7 +1213,9 @@ refused → wait a minute and rerun it. If they have no such email and more than
    dataset locally with the model (loss, or FP/FN for detection/classification),
    fill most of the subset with the worst-scoring samples and the rest from the
    seeded random draw, write the ids to `tensorleap/subsample_ids.json`, and
-   re-push. Offer to do it; don't do it unasked. If the MCP tools aren't
+   re-push. Offer to do it; don't do it unasked. Say this, and make the
+   offer, after the analysis report is handed over (step 7), so the report
+   comes first. If the MCP tools aren't
    available (none, or only `tl_status`), say the check was skipped and give the
    user the reload step for their assistant, which keeps this chat:
    - Claude Code: `/exit`, then `claude --continue`.
@@ -1293,7 +1301,9 @@ python3 scripts/skill_run.py tensorleap-integration-creation finished --outcome 
 python3 scripts/skill_run.py tensorleap-integration-creation failed --outcome <short_snake_case_reason>   # when stopping on a failure
 ```
 
-Then ask the user, verbatim:
+Then ask the user, verbatim (on a Free Tier server, after the analysis
+report is handed over and its round of questions, never before: the report
+comes first, step 7):
 
 > May I send a short report to Tensorleap, at `license.tensorleap.ai`, so the
 > team knows how this integration went? It contains only: your Tensorleap

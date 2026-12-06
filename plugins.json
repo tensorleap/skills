@@ -11,7 +11,7 @@
     {
       "name": "integration",
       "description": "Tensorleap's AI-assistant skills for authoring and debugging Tensorleap integrations.",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "skills": [
         "tensorleap-integration-creation"
       ]
@@ -27,7 +27,7 @@
     {
       "name": "analysis",
       "description": "Tensorleap's AI-assistant skills for analyzing platform results: insights reports with evidence, sample visualizations, and action items; and fixing the failure modes found, through a plan the user approves.",
-      "version": "0.6.0",
+      "version": "0.6.1",
       "mcpServers": {
         "tensorleap": { "command": "leap", "args": ["mcp"] }
       },

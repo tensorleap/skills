@@ -11,7 +11,7 @@ description: >
   report to the project's Reports tab, with evidence, the samples behind
   each finding, and concrete action items for an ML engineer.
 group: tensorleap
-version: 0.6.0
+version: 0.6.1
 globs: ["leap.yaml"]
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -782,26 +782,35 @@ Linux with a display) it opens the report in the user's browser and prints
 opens nothing and prints `not opened:`, `report: <link>` and, when the
 report's server is on this machine, a `tunnel:` command for its port.
 
-**Your closing message hands the report over and stops.** At most four short
-sentences, plus one code block only when you give the `tunnel:` command; no
-bullet lists:
-1. Where the report is: the `link` tl_publish_report returned (say you
-   opened it when the script printed `opened:`), with the ticket companion
-   at `<path>/report.md`. If you published more than once, say here that
-   the earlier copies are still in the Reports tab, where each one's menu
-   has Delete.
-   After `not opened:` with a `tunnel:` line, give that command in one code
-   block and say to keep the tunnel open while reviewing: the link reaches
-   the server through it (`localhost:4589` on the user's own machine). If
-   the command contains `<server>` (the session came through a local
-   forward such as AWS SSM, so the script can't know the machine's
-   address), tell the user to replace it with the address they use to reach
-   this machine. On any other `not opened:`, ask the user to open the link.
-2. The ask, verbatim: "Review the findings and press **Acknowledge** on each
+**Your closing message hands the report over and stops.** The user may have
+waited an hour for it, and this message is the only place they learn the
+report exists, so it must stand out. It starts with two lines of their own:
+**Your Tensorleap report is ready** in bold, then the `link`
+tl_publish_report returned. Then at most five short sentences, plus one
+code block only when you give the `tunnel:` command; no bullet lists:
+1. Why to open it: the report's top finding in one sentence, the
+   `bottomLine` of the finding the executive summary leads with, its
+   numbers exactly as the report has them. Never a claim the report doesn't
+   make. With no findings in the report, one sentence of its executive
+   summary instead.
+2. Where it is: say you opened it when the script printed `opened:`, and
+   give the ticket companion at `<path>/report.md`. If you published more
+   than once, say here that the earlier copies are still in the Reports
+   tab, where each one's menu has Delete.
+   After `not opened:`, say: "If the link doesn't open on your computer,
+   open Tensorleap the way you did when you registered; the report is in
+   the project's **Reports** tab." With a `tunnel:` line, also give that
+   command in one code block and say to keep the tunnel open while
+   reviewing: the link reaches the server through it (`localhost:4589` on
+   the user's own machine). If the command contains `<server>` (the session
+   came through a local forward such as AWS SSM, so the script can't know
+   the machine's address), tell the user to replace it with the address
+   they use to reach this machine.
+3. The ask, verbatim: "Review the findings and press **Acknowledge** on each
    one you want to work on; it is saved in Tensorleap." On a Free Tier
    server: "Review the findings and press **Acknowledge** on each one you
    agree with; it is saved in Tensorleap."
-3. How to pass it on: "**Export HTML** in the report saves a copy to send to
+4. How to pass it on: "**Export HTML** in the report saves a copy to send to
    someone without access."
 
 When the report was not published, the message is instead: why (the tool's
@@ -810,9 +819,10 @@ old), that the findings and their action items are in `<path>/report.md`,
 and that you will publish `<path>/report.json` once they say the server is
 upgraded.
 
-No findings, no summaries, no severity counts, no
-recommended first action, no observations, everything you have to say lives
-IN the report; the session message just hands it over. Anything discovered
+Beyond that one sentence: no other findings, no summaries, no severity
+counts, no recommended first action, no observations. Everything else lives
+IN the report, where the user reads and acknowledges it; the session message
+gives one reason to open it and hands it over. Anything discovered
 along the way that isn't part of the analysis (e.g. a suspected data or
 server irregularity) goes in the companion's Notes, not the closing
 message.
@@ -835,8 +845,11 @@ recommendation first:
 Then answer follow-up questions from the analysis you already did, the
 conversational depth is for when the user asks, never volunteered up front.
 
-**Last rule, binding: the closing message is at most four short sentences:
-the published link, where `report.md` is, the ask to acknowledge the
-findings the user agrees with, and how to save a copy to pass on; plus one
-code block with the `tunnel:` command when the script printed it. No bullet
-lists, findings or extra sections. The round of questions follows it.**
+**Last rule, binding: the closing message starts with the bold line Your
+Tensorleap report is ready and the published link, each on its own line,
+then at most five short sentences: the top finding as the report states it,
+where `report.md` is (and, when the report did not open, where to find it in
+Tensorleap), the ask to acknowledge the findings the user agrees with, and
+how to save a copy to pass on; plus one code block with the `tunnel:`
+command when the script printed it. No bullet lists, other findings or extra
+sections. The round of questions follows it.**
