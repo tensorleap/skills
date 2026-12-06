@@ -551,17 +551,17 @@ order:
    default; int ids need `sample_id_type=int` on every subset,
    `@tensorleap_unlabeled_preprocess` included (not with simulations
    (`@tensorleap_simulation`) or in instance mode — see
-   `reference/element-instances.md`). Call it directly from `__main__`
-   and run.
+   `reference/element-instances.md`). Call it from `__main__` and run.
    **Additional set — a required question.** A subset with
    `state=DataStateType.additional` is a labeling candidate on the platform by
    default (Label Next, Unlabelled Data, aggressor fixing) on server release
    ≥ 1.6.109; on older servers it never is — don't add the flag there: their
    code-loader (≤ 1.0.215) rejects the field at push. If this preprocess returns
    one, ask the user whether it is really unlabeled data, and act on the answer:
-   - labeled → only on server release ≥ 1.6.109 (`leap server info` shows it; if
-     unknown, tell the user rather than add it): at module level in
-     `leap_integration.py` (not under `__main__`), set
+   - labeled → only on server release ≥ 1.6.109 (the `version:` line of
+     `leap server info` — for a remote server, the one the user ran on the
+     remote host; if unknown, tell the user rather than add it): at module
+     level in `leap_integration.py` (not under `__main__`), set
      `LeapAnalysisConfiguration(use_additional_set_as_unlabeled_candidate=False)`
      via `dataclasses.replace(leap_binder.leap_analysis_configuration, ...)` to
      keep its other fields (`reference/authoring-order.md`, Step 2);
@@ -569,8 +569,8 @@ order:
    - partly labeled → suggest a split: merge the unlabeled part into the
      existing unlabeled source (the `unlabeled` subset, or what
      `@tensorleap_unlabeled_preprocess` returns if the integration has one, or
-     a new `DataStateType.unlabeled` subset if there is none — each state
-     appears once) and keep the labeled part `additional` with the flag off;
+     a new `DataStateType.unlabeled` subset if there is none; each state appears
+     once); keep the labeled part `additional`, flag off (server ≥ 1.6.109 only);
    - unsure → leave it unset; tell the user they'll be candidates (≥ 1.6.109).
 3. Inspect the model I/O contract (input names, dtypes, shapes without batch
    dim, output count/meaning, required labels) before writing the loader, and
