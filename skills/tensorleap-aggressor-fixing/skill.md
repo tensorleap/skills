@@ -372,14 +372,15 @@ preprocessing mismatch, a poor checkpoint rule. One or two candidates.
     it.
 - The unlabeled pool, for the platform's picks and for Label Next, is the
   version's `unlabeled` samples plus its `additional` set, by default.
-  The samples a synthetic-data run added (`tl_get_synthetic` gives a run's
-  `samplesAdded`) are never candidates; an additional set the
-  integration's preprocess declares is. A version whose only additional
-  samples came from synthetic runs has no pool from them. An integration
-  that sets
+  The integration's preprocess decides what counts: an additional set it
+  declares (`tl_get_integration_code`) is in the pool, and the platform
+  leaves out the samples a synthetic-data run added. If the preprocess
+  declares no additional set, the version's additional samples all came
+  from synthetic runs and are no pool. An integration that sets
   `leap_analysis_configuration.use_additional_set_as_unlabeled_candidate=False`
-  leaves the additional set out (check `tl_get_integration_code`). Real
-  additional samples alone are a pool, unless the integration opts out.
+  leaves the additional set out (the integration code shows it); with no
+  `unlabeled` samples either, there is no pool. A declared additional set
+  alone is a pool, unless the integration opts out.
 - Use the labeling budget from the intake (section 3). Choose first and give
   the reason: only the to-label picks for the target groups, only Label Next,
   or both (the hybrid). Label Next needs an unlabeled pool. It ranks by
@@ -403,7 +404,8 @@ preprocessing mismatch, a poor checkpoint rule. One or two candidates.
   default. Use it only when the failure mode looks very coherent.
 - No `aggressor_fixing` payload on the insight (`insights.json`): the
   platform listed no picks (no unlabeled pool, the additional set excluded
-  from it, or an older platform). Do not say it searched and found none.
+  from it, or an older platform, which listed no picks for groups it flags
+  `is_train_aggressor`). Do not say it searched and found none.
   The zero-to-label line above is only for a payload whose count is 0. A
   payload that counts samples to label while its `fixing_samples.csv` is
   missing (listed under the export's `skipped`) is neither: the list was

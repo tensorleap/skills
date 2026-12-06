@@ -38,17 +38,17 @@ the coherence gate is instead handled by its archive suggestion in Notes.
 **The unlabeled pool, and the platform's picks.**
 - The pool the platform picks from is the version's `unlabeled` samples plus
   its `additional` set, by default (Label Next draws from the same pool).
-  The samples a synthetic-data run added (`tl_get_synthetic` gives a run's
-  `samplesAdded`) are never candidates; an additional set the
-  integration's preprocess declares is. A version whose only additional
-  samples came from synthetic runs has no pool from them. An integration
-  that sets
+  The integration's preprocess decides what counts: an additional set it
+  declares (`tl_get_integration_code`) is in the pool, and the platform
+  leaves out the samples a synthetic-data run added. If the preprocess
+  declares no additional set, the version's additional samples all came
+  from synthetic runs and are no pool. An integration that sets
   `leap_analysis_configuration.use_additional_set_as_unlabeled_candidate=False`
-  leaves the additional set out (the integration code shows it:
-  `tl_get_integration_code`). Real additional samples alone are a pool,
-  unless the integration opts out: never say such a version has no unlabeled
-  data. When the picks come from the additional set (the fixing csv's
-  `state` column), say so.
+  leaves the additional set out (the integration code shows it); with no
+  `unlabeled` samples either, there is no pool. A declared additional set
+  alone is a pool, unless the integration opts out: never say such a
+  version has no unlabeled data. When the picks come from the additional
+  set (the fixing csv's `state` column), say so.
 - `additional` has two meanings in `fixing_samples.csv`. The `state` column
   is the sample's data split. The `suggestion` column says whether the row
   is in the platform's selection (`recommended`) or ranks past its
@@ -62,8 +62,9 @@ the coherence gate is instead handled by its archive suggestion in Notes.
   group check 1 clears labels its selected samples (name the count), with no
   acquisition.
 - No `aggressor_fixing` payload: the platform listed no picks (no unlabeled
-  pool, the additional set excluded from it, or an older platform). Never
-  say it searched and found none. A payload with 0 to label is different:
+  pool, the additional set excluded from it, or an older platform, which
+  listed no picks for groups it flags `is_train_aggressor`). Never say it
+  searched and found none. A payload with 0 to label is different:
   there the platform searched and found no candidates precise enough. A
   payload that counts samples to label while its `fixing_csv` is missing
   (Free Tier, or listed under the export's `skipped`) has picks; say the
