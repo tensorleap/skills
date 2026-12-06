@@ -558,19 +558,19 @@ order:
    Python list: call `.tolist()` on a NumPy array or pandas Index (`list(array)`
    keeps NumPy scalars, which code-loader >= 1.0.215 rejects). Ids are `str` by
    default; int ids need `sample_id_type=int` on every subset,
-   `@tensorleap_unlabeled_preprocess` included (not in instance mode — see
-   `reference/element-instances.md`). Call it directly from `__main__`
-   and run.
+   `@tensorleap_unlabeled_preprocess` included (not with simulations, or in
+   instance mode — see `reference/element-instances.md`). Call it
+   directly from `__main__` and run.
    **Additional set — a required question.** A subset with
    `state=DataStateType.additional` is a labeling candidate on the platform by
    default (Label Next, Unlabelled Data, aggressor fixing) on server release
    ≥ 1.6.109; older servers ignore the flag and never offer additional samples
    as candidates. If this preprocess returns one, ask the user whether it is
    really unlabeled data, and act on the answer:
-   - labeled → set the flag off,
-     `LeapAnalysisConfiguration(use_additional_set_as_unlabeled_candidate=False)`,
-     via `dataclasses.replace(leap_binder.leap_analysis_configuration, ...)` so
-     its other fields stay (code-loader >= 1.0.216; snippet in
+   - labeled → at module level in `leap_integration.py` (not under `__main__`),
+     set `LeapAnalysisConfiguration(use_additional_set_as_unlabeled_candidate=False)`
+     with `dataclasses.replace(leap_binder.leap_analysis_configuration, ...)` to
+     keep its other fields (code-loader >= 1.0.216; snippet in
      `reference/authoring-order.md`, Step 2);
    - unlabeled → leave it unset;
    - partly labeled → suggest a split: merge the unlabeled part into the
