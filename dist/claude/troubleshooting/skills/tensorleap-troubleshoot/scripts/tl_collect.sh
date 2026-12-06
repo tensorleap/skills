@@ -90,9 +90,16 @@ cap() { # cap <file> <command...>: append the command and its output to $OUT/<fi
 }
 K=(leap server tools kubectl --request-timeout=20s)
 
-DATA_DIR="$(sed -n 's/^data_dir:[[:space:]]*//p' "$HOME/.config/tensorleap/config.yaml" 2>/dev/null | head -1)"
-DD_FROM="this user's leap config"
-[ -z "$DATA_DIR" ] && DD_FROM="the default: this user's leap config names none (another user may have installed Tensorleap)"
+# The data dir the way leap finds it: the first of $TL_DATA_DIR, the installer's profile.d line and this user's
+# config that holds an install. The config alone is per OS user: missing or stale when another user installed.
+DATA_DIR=""; DD_FROM=""
+for cand in "TL_DATA_DIR|${TL_DATA_DIR:-}" \
+  "/etc/profile.d/tensorleap.sh|$(sed -n 's/^export TL_DATA_DIR=//p' /etc/profile.d/tensorleap.sh 2>/dev/null | head -1 | sed 's/[[:space:]#].*//' | tr -d "\"'")" \
+  "this user's leap config|$(sed -n 's/^data_dir:[[:space:]]*//p' "$HOME/.config/tensorleap/config.yaml" 2>/dev/null | head -1)"; do
+  d="${cand#*|}"
+  if [ -n "$d" ] && [ -f "$d/manifests/params.yaml" ]; then DATA_DIR="$d"; DD_FROM="${cand%%|*}"; break; fi
+done
+[ -z "$DATA_DIR" ] && DD_FROM="the default: no install found in \$TL_DATA_DIR, /etc/profile.d/tensorleap.sh or this user's leap config"
 DATA_DIR="${DATA_DIR:-/var/lib/tensorleap/standalone}"
 echo "Collecting Tensorleap evidence into $OUT (read-only; one to two minutes) ..."
 
@@ -136,8 +143,7 @@ if [ -d "$DATA_DIR/logs" ]; then
   LAST_LOG="$(ls -t "$DATA_DIR/logs"/*.log 2>/dev/null | head -1)"
   [ -n "$LAST_LOG" ] && cap installer-last-log.txt tail -n 400 "$LAST_LOG"
 fi
-# leap server info reads only $TL_DATA_DIR or the default dir, not the data dir the install recorded.
-cap server-info.txt env TL_DATA_DIR="$DATA_DIR" leap server info
+cap server-info.txt leap server info
 PORT="$(sed -n 's/^port:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$OUT/server-info.txt" | head -1)"
 # The browser's path (through ingress-nginx), then node-server straight through the cluster's API.
 cap health.txt curl -s -m 10 -w '\nHTTP %{http_code}\n' "http://localhost:${PORT:-4589}/api/v2/monitor/healthCheck"

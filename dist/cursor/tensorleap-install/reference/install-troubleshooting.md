@@ -672,10 +672,19 @@ reproduces the CRD-ordering race (catalog #16) even on a healthy machine, becaus
 chart was never pulled in the first place.
 
 ### 49. Second user on a shared server can't use the CLI / kubectl against the install
-Install lives in a non-default data dir recorded only in the installer user's config; other
-users' CLIs can't find it, and kube contexts are per-user.
-**Fix:** copy the `data_dir` entry into each user's `~/.config/tensorleap/config.yaml`;
-`leap server upgrade` from the new user regenerates their kube context (no sudo needed).
+`leap` finds the install as any OS user and from any shell, login or not: it takes the first of
+`$TL_DATA_DIR`, the `TL_DATA_DIR` line in `/etc/profile.d/tensorleap.sh` (rewritten by every
+install, upgrade and `leap server prepare`) and the user's own `~/.config/tensorleap/config.yaml`
+that holds `manifests/params.yaml`. No per-user setup is needed. Use `leap server tools kubectl`:
+it reads the install's kubeconfig, while a plain `kubectl` reads the user's own `~/.kube/config`.
+If a second user still gets `No installation information found`:
+- `grep TL_DATA_DIR /etc/profile.d/tensorleap.sh` must name the real data dir. If it doesn't,
+  `sudo leap server prepare --data-dir <the real data dir>` rewrites it (nothing else changes for
+  an existing install); until then, prefix commands with `TL_DATA_DIR=<the real data dir>`.
+- `WARN Both <a> and <b> hold a Tensorleap install`: a data-dir move copied the data and could
+  not delete the source. The real one is the dir the running cluster mounts
+  (`docker inspect k3d-tensorleap-server-0 --format '{{range .Mounts}}{{.Source}} {{end}}'`); ask the
+  user before removing the other.
 Best practice from field IT: install under a faceless/service account, not a personal one —
 a closed employee account has broken installs before.
 
