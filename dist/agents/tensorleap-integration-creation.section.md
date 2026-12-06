@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-integration-creation -->
-<!-- Tensorleap skill 'tensorleap-integration-creation' v0.9.1, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-integration-creation' v0.10.0, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
 # Writing a Tensorleap integration
 
 You are authoring `leap_integration.py` (the decorator-based style), not the
@@ -836,7 +836,8 @@ Add these one at a time, running after each:
   (strictly below it) so Tensorleap also gets the model's **low-confidence
   boxes** for Label Next and aggressor fixing. How far below the threshold they
   are kept depends on the unlabeled pool's size (down to the floor up to 500K
-  images, at most 300 per image; only down to the adaptive threshold up to 5M;
+  images, at most 300 per image up to 100K and 100 above; only down to the
+  adaptive threshold up to 5M;
   nothing below the threshold above that), and the ones between the adaptive
   threshold and the operating threshold are used by fixing and Label Next but
   **not shown** in the sample table, dashboards or insights. See

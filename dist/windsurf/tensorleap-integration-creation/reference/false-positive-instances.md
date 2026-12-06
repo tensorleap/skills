@@ -25,8 +25,10 @@ One per project. Called once per sample with that sample's predictions and
 returns a `List[ElementInstance]`:
 
 ```python
+OPERATING_THRESHOLD, CANDIDATE_FLOOR = 0.25, 0.01
+
 @tensorleap_false_positive_instances_encoder(
-    "fp", operating_threshold=0.25, candidate_floor=0.01,
+    "fp", operating_threshold=OPERATING_THRESHOLD, candidate_floor=CANDIDATE_FLOOR,
     instance_metadata_types={"area": DatasetMetadataType.float})
 def fp_instances(sample_id: str, preprocess: PreprocessResponse,
                  predictions: Dict[str, np.ndarray]) -> List[ElementInstance]:
@@ -35,7 +37,7 @@ def fp_instances(sample_id: str, preprocess: PreprocessResponse,
     # floor keep the boxes >= operating_threshold exactly as a run at the threshold
     # would (rule 2 below). With a capped or non-greedy NMS, run it as the model is
     # used and add the lower boxes without letting them compete.
-    boxes, scores, classes = greedy_nms(*raw, conf=0.01)
+    boxes, scores, classes = greedy_nms(*raw, conf=CANDIDATE_FLOOR)
     labeled = preprocess.state in (DataStateType.training, DataStateType.validation,
                                    DataStateType.test)
     gt = gt_boxes(sample_id, preprocess) if labeled else None
@@ -173,14 +175,18 @@ rows are not counted), counted once when the evaluation starts:
 | 500K – 5M | band only |
 | > 5M | nothing (adaptive threshold off) |
 
-A continued evaluation keeps the tier and cap of the version it extends. The
+A continued evaluation recomputes the tier from the current pool but keeps the
+per-image cap of the version it extends; if that version stored low-confidence
+boxes, a pool above 5M is treated as band only instead of nothing. The
 boundaries are engine feature flags on the evaluate pods
 (`FEATURE_FLAG_FIXING_TAIL_MAX_POOL_IMAGES`,
 `FEATURE_FLAG_INSTANCE_CONFIDENCE_MAX_POOL_IMAGES`, …) — server settings, not
 integration code; send the user to their admin rather than changing the
-integration. To keep the additional set out of the pool (and out of the count),
-set `use_additional_set_as_unlabeled_candidate=False` in the integration's
-`LeapAnalysisConfiguration`.
+integration. `use_additional_set_as_unlabeled_candidate=False` in the
+integration's `LeapAnalysisConfiguration` stops the additional set from being
+used as unlabeled candidates, but it does **not** lower the pool count: the
+additional images still count toward the tier, so the flag does not get a
+large pool under the 500K or 5M limits.
 
 Aggressor fixing needs enough labeled failing images to calibrate: a failure
 mode with fewer than ~50 core images falls back to a simpler scorer, and one
@@ -213,7 +219,7 @@ out = model_outputs_for(sid)                      # run the model on one sample
 preds = {"detections": out[0]}                    # prediction-type name -> one row
 inst = fp_instances(sid, train_response, preds)   # contract errors raise here
 assert all(i.matched_gt is not None for i in inst)
-assert {round(i.score, 4) for i in inst if i.score >= 0.25} == at_tau0_scores(sid)  # rule 2
+assert {round(i.score, 4) for i in inst if i.score >= OPERATING_THRESHOLD} == at_tau0_scores(sid)  # rule 2
 ```
 
 ## Guardrails

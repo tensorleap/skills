@@ -193,6 +193,7 @@ See `false-positive-instances.md`. Every encoder message starts with
 | `mask of element … is None. mask may be None only for calibration-only candidates …` | Give a mask to every unmatched candidate ≥ the threshold, and to every unlabeled / additional candidate. |
 | `tensorleap_false_positive_instances_encoder warning: the returned instances are not sorted by score` | Harmless (Tensorleap sorts); sort by descending score to silence it. |
 | `tensorleap_false_positive_instances_encoder requires a tensorleap_false_positive_empty_gt for every ground truth encoder. Missing for: […]` | Add `@tensorleap_false_positive_empty_gt("<gt name>")` for each listed GT. |
+| `tensorleap_false_positive_empty_gt names […] do not match any registered ground truth encoder. Registered ground truth encoders: […]` | Each `@tensorleap_false_positive_empty_gt(name)` must use the exact name of a `@tensorleap_gt_encoder`; fix the typo or remove the extra one. |
 | `tensorleap_false_positive_empty_gt for '…' returned shape …, but the ground truth encoder returns shape …` | Return the GT encoder's exact shape (its padded "no objects" array). |
 | `instance_metrics key … is not the name of a registered tensorleap_custom_instances_metric` | Use only registered instance-metric names in `ElementInstance.instance_metrics`. |
 | `tensorleap_false_positive_custom_latent_space validation failed: '…' is not an instance custom latent space` | Name a `@tensorleap_instance_custom_latent_space`. |
