@@ -121,14 +121,18 @@ not a hardcoded one.
 
 If preprocess returns a `DataStateType.additional` subset and the user says it
 is labeled (skill.md, Authoring order step 2), keep it out of the labeling
-candidates in `leap_integration.py`:
+candidates in `leap_integration.py`. Use `dataclasses.replace`, after any line
+that assigns `leap_analysis_configuration`: assigning a fresh
+`LeapAnalysisConfiguration(use_additional_set_as_unlabeled_candidate=False)`
+would drop its other fields (`domain_gap_metadata`, `ignore_latent_spaces`, …).
 
 ```python
+import dataclasses
 from code_loader import leap_binder
-from code_loader.contract.responsedataclasses import LeapAnalysisConfiguration  # code-loader >= 1.0.216
 
-leap_binder.leap_analysis_configuration = LeapAnalysisConfiguration(
-    use_additional_set_as_unlabeled_candidate=False)
+leap_binder.leap_analysis_configuration = dataclasses.replace(
+    leap_binder.leap_analysis_configuration,
+    use_additional_set_as_unlabeled_candidate=False)  # code-loader >= 1.0.216
 ```
 
 For a **remote store** (S3, Elasticsearch, …) `preprocess` **lists** the data and

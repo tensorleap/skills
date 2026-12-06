@@ -563,21 +563,23 @@ order:
    and run.
    **Additional set — a required question.** A subset with
    `state=DataStateType.additional` is a labeling candidate on the platform by
-   default (Label Next, Unlabelled Data, aggressor fixing; on servers with
-   engine#2660 — older servers ignore the flag). If this preprocess returns one,
-   ask the user whether it is really unlabeled data, and act on the answer:
-   - labeled → set `leap_binder.leap_analysis_configuration =
-     LeapAnalysisConfiguration(use_additional_set_as_unlabeled_candidate=False)`
-     (code-loader >= 1.0.216; if a configuration is already set, add the field
-     to it; snippet in `reference/authoring-order.md`, Step 2);
+   default (Label Next, Unlabelled Data, aggressor fixing) on server release
+   ≥ 1.6.109; older servers ignore the flag and never offer additional samples
+   as candidates. If this preprocess returns one, ask the user whether it is
+   really unlabeled data, and act on the answer:
+   - labeled → set the flag off,
+     `LeapAnalysisConfiguration(use_additional_set_as_unlabeled_candidate=False)`,
+     via `dataclasses.replace(leap_binder.leap_analysis_configuration, ...)` so
+     its other fields stay (code-loader >= 1.0.216; snippet in
+     `reference/authoring-order.md`, Step 2);
    - unlabeled → leave it unset;
    - partly labeled → suggest a split: merge the unlabeled part into the
      existing unlabeled source (the `unlabeled` subset, or what
-     `@tensorleap_unlabeled_preprocess` returns if the integration has one —
-     each state appears once) and keep the labeled part `additional` with the
-     flag off;
+     `@tensorleap_unlabeled_preprocess` returns if the integration has one, or
+     a new `DataStateType.unlabeled` subset if there is none — each state
+     appears once) and keep the labeled part `additional` with the flag off;
    - unsure → leave it unset and tell the user those samples will appear as
-     labeling candidates.
+     labeling candidates (on server release ≥ 1.6.109).
 3. Inspect the model I/O contract (input names, dtypes, shapes without batch
    dim, output count/meaning, required labels) before writing the loader, and
    run the **batch-truth check** (`reference/authoring-order.md`, Step 3): a
