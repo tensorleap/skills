@@ -172,12 +172,10 @@ without batch dim, how many outputs, what they mean, what labels /
 **Then check that the declared batch dim is true.** A model may legitimately be
 batch-1 only — but then its input must *declare* a fixed batch of 1. The failure
 to catch is a model that declares a dynamic batch but only handles batch 1
-(e.g. a trace-time Python loop over the batch, unrolled once). The ONNX may
-raise at batch 2, but the platform's ONNX→Keras conversion can turn that into a
-graph that silently computes only sample 0. Every local check passes on it,
-because the integration test feeds one sample; on the platform it yields wrong
-per-sample predictions and metrics at any `-b` > 1, and the platform's automatic
-latent spaces come out empty. Run this on the exact model file you will push —
+(e.g. a trace-time Python loop over the batch, unrolled once). It may raise at
+batch 2, or silently compute only sample 0. Every local check passes on it,
+because the integration test feeds one sample; on the platform it fails or yields
+wrong per-sample predictions and metrics at any `-b` > 1. Run this on the exact model file you will push —
 an exception at batch 2 is a failure too:
 
 ```python
@@ -185,7 +183,7 @@ import numpy as np, onnxruntime as ort
 sess = ort.InferenceSession(MODEL_PATH)
 inp = sess.get_inputs()[0]                      # feed every input if there are several
 a, b = load_two_different_real_inputs()         # (1, ...) each; NOT zeros/copies — identical inputs prove nothing
-if not isinstance(inp.shape[0], int):           # str/None = dynamic batch; Keras: model.inputs[0].shape[0] is None
+if not isinstance(inp.shape[0], int):           # str/None = dynamic batch
     pair = sess.run(None, {inp.name: np.concatenate([a, b])})
     for i, x in enumerate((a, b)):
         for together, alone in zip(pair, sess.run(None, {inp.name: x})):
@@ -375,8 +373,10 @@ if __name__ == "__main__":
 ```
 
 Validates model type + prediction-type declarations. Does NOT yet validate the
-full inference path or that declared types match output count. Return a Keras
-model or an ONNX Runtime `InferenceSession`. Note: called outside
+full inference path or that declared types match output count. Return an ONNX
+Runtime `InferenceSession` on the same `.onnx` you will push: the platform runs
+ONNX only (a Keras model passes this local check but can't be pushed; see
+`migrate-to-onnx.md`). Note: called outside
 `integration_test`, `load_model()` returns a `ModelPlaceholder` — only
 `print(type(model))`; calling `.get_inputs()`/`.run()` on it in `__main__` fails.
 

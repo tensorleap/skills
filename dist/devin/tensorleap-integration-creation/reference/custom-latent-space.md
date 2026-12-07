@@ -90,7 +90,7 @@ If you scan, cap it, and record the sample count and wall-clock in
 
 **Job 2 — map task profile + architecture to a layer.** Inspect the graph:
 `onnx.load` + `onnx.shape_inference.infer_shapes` and walk `graph.node` /
-`value_info` for ONNX; `model.summary()` / `model.layers` for Keras. Then reason
+`value_info`. Then reason
 from the task about *where the signal the user cares about lives*:
 
 | Task | Candidate tensor | Pool to a vector by |
@@ -116,8 +116,6 @@ tensor must become one. Write a sibling model file — **never overwrite the
 user's original** — and point `MODEL_PATH` (in `project_config.yaml`) at it.
 That sibling is what `leap push -m` uploads.
 
-ONNX:
-
 ```python
 import onnx
 from onnx import shape_inference, helper, TensorProto
@@ -129,13 +127,8 @@ m.graph.output.append(vi)
 onnx.save(m, LS_MODEL_PATH)              # e.g. <name>_ls.onnx next to the original
 ```
 
-Keras:
-
-```python
-base = tf.keras.models.load_model(MODEL_PATH, compile=False)
-ls_model = tf.keras.Model(base.inputs, base.outputs + [base.get_layer(LAYER_NAME).output])
-ls_model.save(LS_MODEL_PATH)             # e.g. <name>_ls.h5
-```
+The platform runs ONNX only. If the integration still loads a Keras or
+TensorFlow model, migrate it first (`migrate-to-onnx.md`).
 
 **Every model output needs a `PredictionTypeHandler`** — there is no
 "latent-only" output flag, and code-loader rejects a count mismatch. Add one for
@@ -183,15 +176,7 @@ m.graph.output.append(helper.make_tensor_value_info("custom_ls", TensorProto.FLO
 onnx.save(m, LS_MODEL_PATH)
 ```
 
-Keras:
-
-```python
-pooled = [tf.keras.layers.GlobalAveragePooling2D()(base.get_layer(n).output) for n in LAYER_NAMES]
-ls_out = tf.keras.layers.Concatenate(name="custom_ls")(pooled)
-ls_model = tf.keras.Model(base.inputs, base.outputs + [ls_out])
-```
-
-Swap `ReduceMean` / `GlobalAveragePooling2D` for the max variants per layer as
+Swap `ReduceMean` for `ReduceMax` per layer as
 the profile dictates; the concat is the same.
 
 Post-processing here means *semantic* pooling — box-guided, mask-guided,
@@ -208,7 +193,7 @@ name. So, inside the test body, call the function on the **raw output slot** and
 the **encoder's return value**:
 
 ```python
-outputs = model.run(None, {model.get_inputs()[0].name: x})   # ONNX; Keras: model(x)
+outputs = model.run(None, {model.get_inputs()[0].name: x})
 detections = outputs[0]
 ...
 object_features(outputs[4], gt)      # outputs[4] = the appended output; gt = the GT encoder's return

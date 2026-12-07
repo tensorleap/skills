@@ -1,6 +1,6 @@
 ---
 name: tensorleap-integration-creation
-description: Use when writing or fixing a Tensorleap integration in the decorator style — leap_integration.py / leap.yaml, @tensorleap_preprocess, input/GT encoders, @tensorleap_load_model, @tensorleap_integration_test — or when debugging code-loader validation errors, exit-table rows, batch-dimension warnings, or check_dataset() failures. Also use when pushing a new version to Tensorleap (`leap push`), re-running an evaluation, or waiting for a push or evaluation to finish. Drives a progressive author -> run -> read -> fix loop and keeps the integration runnable at every step.
+description: Use when writing or fixing a Tensorleap integration in the decorator style — leap_integration.py / leap.yaml, @tensorleap_preprocess, input/GT encoders, @tensorleap_load_model, @tensorleap_integration_test — or when debugging code-loader validation errors, exit-table rows, batch-dimension warnings, or check_dataset() failures. Also use when pushing a new version to Tensorleap (`leap push`), re-running an evaluation, or waiting for a push or evaluation to finish. Also use when migrating an integration made before the platform became ONNX-only (a Keras .h5 / SavedModel model, `leap push --transform-input`, custom Keras layers). Drives a progressive author -> run -> read -> fix loop and keeps the integration runnable at every step.
 ---
 
 # Writing a Tensorleap integration
@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "ten
 from preprocess import preprocess   # tensorleap/preprocess.py
 ```
 Run through the project's Python environment (agreed in Step 0 — pyenv + poetry by
-default), with a locally materialized `.onnx` or `.h5` model. Run the run-loop and
+default), with a locally materialized `.onnx` model. Run the run-loop and
 `leap push` **from the repo root** (where `leap_integration.py` / `leap.yaml`
 live).
 
@@ -167,6 +167,35 @@ Only when the skill is activated **without** such a repo, or a specific detail
 genuinely can't be determined from it, **ask the user** for that piece — data
 location and credentials, the model file, preprocessing/label semantics, etc. Do
 not silently guess a detail the repo doesn't establish.
+
+## Existing integrations: migrate to ONNX first
+
+Tensorleap runs the uploaded `.onnx` as it is. It no longer converts Keras
+`.h5` / `.json` / TensorFlow SavedModel models, `leap push --transform-input`
+is refused, and custom Keras layers are ignored. When the repo **already has an
+integration** (or you are fixing one), check it against the list in
+`reference/migrate-to-onnx.md` (**Spotting an integration that needs
+migration**) before any other change. If it needs migration, do that first,
+following the reference:
+
+- **Keras / SavedModel model** → export to ONNX with a dynamic batch, prove the
+  outputs match the original on real samples, and make `@tensorleap_load_model`
+  return an `onnxruntime.InferenceSession` on that file.
+- **`--transform-input`** → by default keep every function as it is and push a
+  wrapped model that has the old layouts (axis 1 moved last on every rank ≥ 3
+  input and output, rank-1 outputs as `(N, 1)`):
+  ```
+  <env-python> ~/.copilot/skills/tensorleap-integration-creation/scripts/onnx_channel_last.py model.onnx model_channel_last.onnx --dry-run
+  <env-python> ~/.copilot/skills/tensorleap-integration-creation/scripts/onnx_channel_last.py model.onnx model_channel_last.onnx
+  ```
+  Move the encoders, prediction types, metrics and visualizers to the exported
+  layouts instead only when the user asks for it.
+- **Custom Keras layers** → remove the registration.
+
+Then run the run loop and the batch-truth check on the file you will push, and
+push it as a **new version**. Versions pushed before the upgrade don't evaluate,
+so every project needs this push. Say in the integration report what was
+migrated.
 
 ## Project layout
 
@@ -751,8 +780,8 @@ isn't obvious. The highest-frequency ones:
   `@tensorleap_integration_test` — the platform invokes these and heavy stdout
   can interfere. Put diagnostic prints in the `__main__` block, and never let
   parser success depend on a specific printed message. Import the model runtime
-  **inside** the loader body (`def load_model(): import onnxruntime as ort` /
-  `import keras`), not at module top — keeps the module import light and off the
+  **inside** the loader body (`def load_model(): import onnxruntime as ort`),
+  not at module top — keeps the module import light and off the
   platform parse path.
 - Do **not** add `from __future__ import annotations` to `leap_integration.py`.
   code_loader reads `function.__annotations__` for the real visualizer return
@@ -816,7 +845,7 @@ Add these one at a time, running after each:
   tensor most informative for *this* task, exposed as an extra model output in
   a **sibling model file** (never the original). See
   `reference/custom-latent-space.md` for the API contract, the
-  selection procedure, the ONNX/Keras recipes, and worked examples.
+  selection procedure, the ONNX recipes, and worked examples.
   **Only on a server release > 1.6.85** — skip it when the **Custom latent
   space gate** (Preflight gate) says DISABLED.
   Non-negotiable:
