@@ -58,9 +58,9 @@ the coherence gate is instead handled by its archive suggestion in Notes.
   newer platforms: samples to label, and always 0 to acquire. The payload is
   expected. For a group check 1 calls a train aggressor, nothing changes:
   check 1, its branch and the lever stay as they are, and the rule above
-  still lists its numbers on the card. At "Unlabeled data available?", a
-  flagged group that check 1 clears labels its selected samples (name the
-  count), with no acquisition.
+  still lists its numbers on the card. A flagged group that check 1 clears
+  takes the data branch like any group; its 0 to acquire is set by the
+  platform, not measured (see "Unlabeled data available?").
 - No `aggressor_fixing` payload: the platform listed no picks (no unlabeled
   pool, the additional set excluded from it, or an evaluation on an older
   platform, which listed no picks from the additional set or for groups it
@@ -136,6 +136,11 @@ also recommend rebalancing the splits.
     - Not enough → **label what's available**, plus **collect more real
       data** matching the cluster's metadata profile, or **use/create a
       synthetic-data pipeline** if one is connected.
+    - A group the platform flags `is_train_aggressor` that check 1 cleared
+      gets 0 to acquire from the platform whatever its need, so the 0 does
+      not make the selection enough. Judge enough or not enough from the
+      evidence, as for any group: how many the platform selected against
+      the failing group, and whether they resemble it.
   - **Neither feasible** → fall back to **training adjustments**: loss-term
     addition and sample boosting (loss weighting / oversampling), as above.
 

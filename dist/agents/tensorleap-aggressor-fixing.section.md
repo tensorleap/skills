@@ -355,8 +355,10 @@ preprocessing mismatch, a poor checkpoint rule. One or two candidates.
     expected, and the 0 does not mean enough were found. If you use them,
     handle them like any insight's (the rows below: view, thin, refill). An
     insight the platform flags (`is_train_aggressor`) but the analysis
-    cleared (`trainAggressor` false) is inside it; plan no acquisition for
-    it.
+    cleared (`trainAggressor` false) is inside it. Its 0 to acquire is set
+    by the platform, not measured: plan acquisition only where the analysis
+    card recommends collecting more data for it, and size it from the
+    evidence, not from that 0.
 - The unlabeled pool, for the platform's picks and for Label Next, is the
   version's `unlabeled` samples plus its `additional` set, by default.
   The integration's preprocess decides what counts: an additional set it
