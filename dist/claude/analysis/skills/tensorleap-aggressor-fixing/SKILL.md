@@ -357,7 +357,8 @@ preprocessing mismatch, a poor checkpoint rule. One or two candidates.
 - Guideline: insights that are not training aggressors, or whose members are
   under about 5 % of training.
   - An insight with `trainAggressor` true in `fixing.json` (the analysis's
-    check 1) stays outside this guideline. On newer platforms it can still
+    check 1) stays outside this guideline, unless a held-out run found it
+    again (`heldOutRepeat`, above). On newer platforms it can still
     carry the platform's samples to label, always with 0 to acquire; that is
     expected, and the 0 does not mean enough were found. If you use them,
     handle them like any insight's (the rows below: view, thin, refill). An
@@ -398,8 +399,9 @@ preprocessing mismatch, a poor checkpoint rule. One or two candidates.
   default. Use it only when the failure mode looks very coherent.
 - A failure-mode insight with no `aggressor_fixing` payload
   (`insights.json`): the platform listed no picks (no unlabeled pool, the
-  additional set excluded from it, or an older platform, which listed no
-  picks for groups it flags `is_train_aggressor`). Do not say it searched
+  additional set excluded from it, or an evaluation on an older platform,
+  which listed no picks from the additional set or for groups it flags
+  `is_train_aggressor`). Do not say it searched
   and found none. Other insight types never carry a payload.
   The zero-to-label line above is only for a payload whose count is 0. A
   payload that counts samples to label while its `fixing_samples.csv` is

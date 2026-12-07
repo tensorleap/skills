@@ -59,11 +59,12 @@ the coherence gate is instead handled by its archive suggestion in Notes.
   expected. For a group check 1 calls a train aggressor, nothing changes:
   check 1, its branch and the lever stay as they are, and the rule above
   still lists its numbers on the card. At "Unlabeled data available?", a
-  group check 1 clears labels its selected samples (name the count), with no
-  acquisition.
+  flagged group that check 1 clears labels its selected samples (name the
+  count), with no acquisition.
 - No `aggressor_fixing` payload: the platform listed no picks (no unlabeled
-  pool, the additional set excluded from it, or an older platform, which
-  listed no picks for groups it flags `is_train_aggressor`). Never say it
+  pool, the additional set excluded from it, or an evaluation on an older
+  platform, which listed no picks from the additional set or for groups it
+  flags `is_train_aggressor`). Never say it
   searched and found none. A payload with 0 to label is different:
   there the platform searched and found no candidates precise enough. A
   payload that counts samples to label while its `fixing_csv` is missing
