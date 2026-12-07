@@ -20,6 +20,7 @@ group: tensorleap
 | 3 | Intake: one round of questions | answers |
 | 4–6 | Targets: from the analysis | |
 | 7 | Plan: targets, actions, protocol changes | approves |
+| 7.5 | Fix labels, when the plan has a label fix | reviews on a page |
 | 8 | Run: train, check, decide the next step | approves each next step |
 | 9 | Report | reads |
 
@@ -196,6 +197,14 @@ the user's picks (section 1), each with the insights in its `covers` list.
   different object, one label stamped on a whole burst) sends that block to
   A.1. Keep it out of the targets, and report the group's score with and
   without it.
+- **Detection and segmentation: look per object, not per sample.** One
+  wrong box or region rarely takes a sample's score near zero, so
+  `labelProblem` can miss it. Dump the user's model predictions on the
+  target's members and match them to the ground truth: confident predictions
+  with no match, ground truth no prediction comes near, and confident class
+  disagreements are the label candidates
+  (`reference/label-review.md` lists them per task). Look at a few
+  before you call it a label problem.
 - **A pick the analysis left without a target** (`noCardWhy`: under 1.2x,
   hard content, no single cause) can still be worked on when the user asks;
   say what the analysis found and what you can and cannot promise.
@@ -257,6 +266,36 @@ the failure modes. With no unlabeled data, the last step is a model change
 (A.4): a specific one, or knowledge distillation. Stop only when none
 applies.
 
+## 7.5 Fix labels
+
+Only when the approved plan has a "fix labels" row (A.1). It comes before
+any training: the retrain waits for the corrected labels, and corrected
+validation labels move the baseline every later number is compared to.
+
+1. **Build the review page** as `reference/label-review.md`
+   describes, with the layout for the task (classification, detection or
+   segmentation). It holds the A.1 candidates and the random audit, shuffled
+   together. Tell the user how many items there are and about how long they
+   take, open the page, and wait.
+2. **Read the verdicts back** and give the summary: confirmed wrong inside
+   the cluster and in the audit, unsure, and what goes to re-annotation. A
+   high confirmed share in the audit means the problem is wide: say so and
+   re-rank the plan before training (A.1); the change is approved like any
+   plan change.
+3. **Apply the verdicts** to a copy of the user's labels, never in place,
+   and say where the copy is. Items marked to re-annotate go to the user's
+   annotation tool; training waits for them only if the plan says so.
+4. **Re-score the user's model on the corrected validation labels.** This
+   is the new baseline and the noise reference is recomputed on it
+   (Reference B). Report the user's model on both the old and the corrected
+   labels, so the label fix and the model fix are never mixed in one number.
+   If validation labels came from the model's own predictions, state their
+   count with every number (`label-review.md`, validation).
+
+The labels pushed to Tensorleap are not changed by this step: the next
+evaluation (section 8) needs the corrected labels in the user's dataset,
+and the integration reading them.
+
 ## 8. Run: train, check, decide the next step
 
 1. **Train** as approved: fine-tune or from scratch as agreed, with exactly
@@ -277,7 +316,8 @@ applies.
    insights to the earlier
    targets by members, not by number. When a group returns with most of its
    members after a fix aimed at it, consider why before choosing again. Look
-   at its remaining members. It may be a label problem (A.1), picks that were
+   at its remaining members. It may be a label problem (A.1, back to
+   section 7.5 with the plan change approved), picks that were
    too few or sampled too lightly, or a group that more data will not move.
    Use your judgment and give the reason. The next round runs the analysis
    skill on the new version (a new `fixing.json`) and starts at section 4–6. No new intake; ask only if something
@@ -329,8 +369,13 @@ it; it will be sent to Tensorleap once that path exists.
   start this step.
 - Run a small random audit outside the cluster to tell a local problem from a
   wide one. A wide label problem is the biggest gain and goes to the top.
-- Give the user the candidate list to review and relabel; the Tensorleap
-  MCP cannot change labels.
+- The user reviews the candidates and the audit on a review page
+  (section 7.5, `reference/label-review.md`); the Tensorleap MCP
+  cannot change labels. The page records decisions (keep, relabel, accept
+  the model's box or region, delete, ignore); anything that needs drawing
+  goes to the user's own annotation tool.
+- For detection and segmentation, the unit is the object or region, and the
+  audit draws whole random images (a random box never finds a missing one).
 
 ### A.2 Cheap checks
 
@@ -377,7 +422,7 @@ preprocessing mismatch, a poor checkpoint rule. One or two candidates.
 - For a sub-insight, take the picks from its `aggressor_fixing` list,
   not from its Analyze view, which does not show them (reported bug).
 - The output is a labeling list. Training waits for the labels, and new labels
-  are spot-checked first.
+  are spot-checked first, on the section 7.5 review page.
 - In the retrain, sample the new to-label picks more often than the rest;
   propose the weight in the plan (section 7) as a protocol change. They are few, and at plain weight they may not move
   their group. This is not the oversampling of A.4.
@@ -439,7 +484,9 @@ validation set.
 
 - Sub-insight picks: the Analyze view does not show them (reported bug);
   A.3 works around it.
-- How the user reviews and relabels (A.1): a candidates list plus a
-  review page is not built yet.
+- The label review page (section 7.5) is built by the agent each time from
+  `label-review.md`; a shipped page template would make it consistent.
+- `labelProblem` in `fixing.json` is per sample; detection and segmentation
+  need a per-object signal, which section 4–6 computes from a prediction dump.
 - How lessons return to Tensorleap is not decided.
 - An HTML version of the plan (section 7) is planned.
