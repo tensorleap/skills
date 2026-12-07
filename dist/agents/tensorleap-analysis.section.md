@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-analysis -->
-<!-- Tensorleap skill 'tensorleap-analysis' v0.6.2, generated from skills/tensorleap-analysis/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-analysis' v0.6.3, generated from skills/tensorleap-analysis/skill.md; do not edit here. -->
 # Analyzing Tensorleap results
 
 You produce a report the team reads in the project's Reports tab (plus a
@@ -572,6 +572,9 @@ a Free Tier server (Step 1). For each Failure Mode, after the playbook walk:
   can fix, and the platform found samples to label); a
   training change (augmentation, oversampling, a loss term, a specific model
   change).
+  For a training aggressor (playbook check 1), samples to label (newer
+  platforms list them) do not by themselves make more data the lever; only
+  the held-out case above can.
 - **Fixability**, one chip, exactly one of these four: `Quick fix` (labels or
   a cheap check explain it), `Fix with data` (more data is the lever and
   there are samples to label), `Fix with training` (a training change is the
@@ -754,6 +757,10 @@ run found again (Step 5): `{"insight": "insight-21", "sharedValidation":
 "hypothesis": "one line"}`. `statusAtPublish` is each insight's status from
 `tl_get_insights` right after publishing: the fixing skill counts as picked
 only what the user approved after that.
+`trainAggressor` is the playbook's check 1 verdict, not the engine's
+`is_train_aggressor`. `toLabel` and `toAcquire` copy the insight's
+`aggressor_fixing` counts for every insight, a train aggressor included (0
+and 0 when it has no payload).
 
 **Hand the report over.** First run
 `python3 .tensorleap/scripts/tl_api.py open-report <link>` with the `link`

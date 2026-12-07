@@ -35,6 +35,42 @@ sequence it ("after the label audit"), never omit it. This binds every insight t
 (a sub-based card cites its parent's payload); an insight ignored through
 the coherence gate is instead handled by its archive suggestion in Notes.
 
+**The unlabeled pool, and the platform's picks.**
+- The pool the platform picks from is the version's `unlabeled` samples plus
+  its `additional` set, by default (Label Next draws from the same pool).
+  The integration's preprocess decides what counts: an additional set it
+  declares (`tl_get_integration_code`) is in the pool, and the platform
+  leaves out the samples a synthetic-data run added. If the preprocess
+  declares no additional set, the version's additional samples all came
+  from synthetic runs and are no pool. An integration that sets
+  `leap_analysis_configuration.use_additional_set_as_unlabeled_candidate=False`
+  leaves the additional set out (the integration code shows it); with no
+  `unlabeled` samples either, there is no pool. A declared additional set
+  alone is a pool, unless the integration opts out: never say such a
+  version has no unlabeled data. When the picks come from the additional
+  set (the fixing csv's `state` column), say so.
+- `additional` has two meanings in `fixing_samples.csv`. The `state` column
+  is the sample's data split. The `suggestion` column says whether the row
+  is in the platform's selection (`recommended`) or ranks past its
+  per-insight cap (`additional`). A `recommended` row is a pick whatever its
+  `state`.
+- A group the platform flags (`is_train_aggressor`) can carry a payload on
+  newer platforms: samples to label, and always 0 to acquire. The payload is
+  expected. For a group check 1 calls a train aggressor, nothing changes:
+  check 1, its branch and the lever stay as they are, and the rule above
+  still lists its numbers on the card. A flagged group that check 1 clears
+  takes the data branch like any group; its 0 to acquire is set by the
+  platform, not measured (see "Unlabeled data available?").
+- No `aggressor_fixing` payload: the platform listed no picks (no unlabeled
+  pool, the additional set excluded from it, or an evaluation on an older
+  platform, which listed no picks from the additional set or for groups it
+  flags `is_train_aggressor`). Never say it
+  searched and found none. A payload with 0 to label is different:
+  there the platform searched and found no candidates precise enough. A
+  payload that counts samples to label while its `fixing_csv` is missing
+  (Free Tier, or listed under the export's `skipped`) has picks; say the
+  list was withheld.
+
 **The csv is the failing group.** `samples.csv` holds exactly the samples
 the platform flagged (the digest pre-counts them as `population.samples`).
 They are not proof of failure: when their loss or
@@ -92,13 +128,19 @@ also recommend rebalancing the splits.
     `num_of_samples_to_acquire`; the insight's `files.fixing_csv`
     (`fixing_samples.csv`) lists the selected samples in rank order. When
     it has a `suggestion` column, only the `recommended` rows are the
-    selection (`num_of_samples_to_label` counts them); `additional` rows are
-    the next ranks past the platform's per-insight cap, not part of it. A
+    selection (`num_of_samples_to_label` counts them); rows whose `suggestion`
+    is `additional` are the next ranks past the platform's per-insight cap,
+    not part of it (a `state` of `additional` is the data split, above). A
     file without the column is all selection.
     - Enough selected → **label the selected samples** (name the count).
     - Not enough → **label what's available**, plus **collect more real
       data** matching the cluster's metadata profile, or **use/create a
       synthetic-data pipeline** if one is connected.
+    - A group the platform flags `is_train_aggressor` that check 1 cleared
+      gets 0 to acquire from the platform whatever its need, so the 0 does
+      not make the selection enough. Judge enough or not enough from the
+      evidence, as for any group: how many the platform selected against
+      the failing group, and whether they resemble it.
   - **Neither feasible** → fall back to **training adjustments**: loss-term
     addition and sample boosting (loss weighting / oversampling), as above.
 
