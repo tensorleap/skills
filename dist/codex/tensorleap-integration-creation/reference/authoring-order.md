@@ -107,10 +107,54 @@ Proves: no args, returns `list[PreprocessResponse]`, each element valid. Does NO
 yet prove training+validation both exist, positive lengths, or first-sample
 fetch — those come after `integration_test` reaches `leap_binder.check()`.
 
-`sample_ids` must be **unique strings**. If the natural ids aren't unique (or
-aren't strings), use the row index: `df.index.astype(str).tolist()`. Read the
+`sample_ids` must be a plain Python **list** of unique ids (a tuple or `range`
+also works). Ids are `str` by default; int ids need `sample_id_type=int` on
+every subset, including what `@tensorleap_unlabeled_preprocess` returns (mixed
+types fail with `Different id types in preprocess results`). Instance mode needs
+str ids (`element-instances.md`), and so do simulations (`@tensorleap_simulation`):
+the platform adds str synthetic ids to the additional subset. Convert NumPy and pandas
+containers with `.tolist()`: `list(array)` keeps NumPy scalars (`np.int64`),
+which code-loader >= 1.0.215 rejects. If the natural ids aren't unique, use the
+row index: `df.index.astype(str).tolist()`, or `df.index.tolist()` with
+`sample_id_type=int`. A pandas MultiIndex `.tolist()` (or `zip`) gives tuples,
+which code-loader reads as grouped ids: join each composite id into one
+(`["/".join(map(str, t)) for t in ids]`) or `reset_index` first. Read the
 dataset from a **config-driven data root** (it is a mount point on the platform),
 not a hardcoded one.
+
+If preprocess returns a `DataStateType.additional` subset and the user says it
+is labeled (skill.md, Authoring order step 2), keep it out of the labeling
+candidates in `leap_integration.py`. Use `dataclasses.replace`, after any line
+that assigns `leap_analysis_configuration`: assigning a fresh
+`LeapAnalysisConfiguration(use_additional_set_as_unlabeled_candidate=False)`
+would drop its other fields (`domain_gap_metadata`, `ignore_latent_spaces`, …).
+Put it at module level, not under `if __name__ == "__main__":` — the platform
+imports `leap_integration.py` without running `__main__`, so a flag set there
+reaches only `python leap_integration.py` (`tl_check.py` and the platform both
+skip `__main__`), and the platform's contract keeps `None`. Add it only on a
+server release ≥ 1.6.109 (code-loader >= 1.0.216): on older servers additional
+samples are never candidates, and their code-loader (≤ 1.0.215) rejects the
+field when the platform imports the module, so the push fails although the
+local check passes.
+
+```python
+import dataclasses
+from code_loader import leap_binder
+
+leap_binder.leap_analysis_configuration = dataclasses.replace(
+    leap_binder.leap_analysis_configuration,
+    use_additional_set_as_unlabeled_candidate=False)  # code-loader >= 1.0.216
+```
+
+The **partly labeled split** (skill.md, Authoring order step 2) has costs to tell
+the user: the moved samples leave the additional set, so they lose that subset's
+own grouping (e.g. its own metrics and filters), and they get no ground truth (GT
+encoders are not called for unlabeled samples), so no GT-based loss or metrics.
+Metadata functions still run on them, so metadata that reads labels must handle a
+sample without labels. The merged ids must not collide with the ids already in the
+unlabeled source: two sources that both use the row index collide, so prefix them
+(str ids, e.g. `f"additional/{i}"`; with `sample_id_type=int`, offset them past the
+largest existing id instead).
 
 For a **remote store** (S3, Elasticsearch, …) `preprocess` **lists** the data and
 stores a **pointer per sample** — the key/URI, not the bytes — in

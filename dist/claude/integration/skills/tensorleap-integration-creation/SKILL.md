@@ -583,10 +583,35 @@ order:
    one-line entry-file `__main__` to confirm imports resolve and the exit hook
    attaches.
 2. `@tensorleap_preprocess` (in `preprocess.py`) — return `list[PreprocessResponse]`
-   with explicit `state=` and real `sample_ids` (unique strings; use the row index
-   as the id if natural ids aren't unique), applying the config-driven
-   per-split-balanced `sample_limit_per_split`. Call it directly from `__main__`
-   and run.
+   with explicit `state=` and real, unique `sample_ids` (use the row index as the
+   id if natural ids aren't unique), applying the config-driven per-split-balanced
+   `sample_limit_per_split`. `sample_ids` must be a plain Python list: call
+   `.tolist()` on a NumPy array or pandas Index (`list(array)` keeps NumPy scalars,
+   which code-loader >= 1.0.215 rejects). Ids are `str` by default; int ids need
+   `sample_id_type=int` on every subset, `@tensorleap_unlabeled_preprocess`
+   included (not with simulations (`@tensorleap_simulation`) or in instance mode —
+   see `reference/element-instances.md`). Call it from `__main__` and run.
+   **Additional set — a required question.** A subset with
+   `state=DataStateType.additional` is a labeling candidate on the platform by
+   default (Label Next, Unlabelled Data, aggressor fixing) on server release
+   ≥ 1.6.109; on older servers it never is — don't add the flag there: their
+   code-loader (≤ 1.0.215) rejects the field at push. If this preprocess returns
+   one, ask the user whether it is really unlabeled data, and act on the answer:
+   - labeled → only on server release ≥ 1.6.109 (the `version:` line of
+     `leap server info` — for a remote server, the one the user ran on the
+     remote host; if unknown, tell the user rather than add it): at module
+     level in `leap_integration.py` (not under `__main__`), set
+     `LeapAnalysisConfiguration(use_additional_set_as_unlabeled_candidate=False)`
+     via `dataclasses.replace(leap_binder.leap_analysis_configuration, ...)` to
+     keep its other fields (`reference/authoring-order.md`, Step 2);
+   - unlabeled → leave it unset;
+   - partly labeled → suggest a split and name its costs
+     (`reference/authoring-order.md`, Step 2): merge the unlabeled part
+     into the existing unlabeled source (the `unlabeled` subset, or what
+     `@tensorleap_unlabeled_preprocess` returns if the integration has one, or a
+     new `DataStateType.unlabeled` subset if there is none; each state appears
+     once); keep the labeled part `additional`, flag off (server ≥ 1.6.109 only);
+   - unsure → leave it unset; tell the user they'll be candidates (≥ 1.6.109).
 3. Inspect the model I/O contract (input names, dtypes, shapes without batch
    dim, output count/meaning, required labels) before writing the loader, and
    run the **batch-truth check** (`reference/authoring-order.md`, Step 3): a
@@ -1063,11 +1088,11 @@ Once the structured parse is clean, ship it to the platform **from the repo root
 (where `leap.yaml` / `leap_integration.py` live).
 **Push by default — don't ask.** As soon as the integration validates, proceed
 through the steps below automatically (switch `data_root` to the remote volume,
-ensure a project, upload the model, run `leap push … --eval`). Only **hold and
-leave the code unpushed** if the user **explicitly asked** not to push yet (or to
-review first). If a project name is genuinely required and can't be inferred,
-create a sensible one or ask for just that — don't turn the whole push into a
-yes/no question.
+ensure a project, upload the model, run `leap push … --eval`). Only **hold and leave
+the code unpushed** if the user **explicitly asked** not to push yet (or to review
+first). If a project name is genuinely required and can't be inferred, create a
+sensible one or ask for just that — don't turn the whole push into a yes/no question.
+The only other question allowed before a push is step 4's additional-set check.
 
 **License not activated.** If a step below (`leap projects`, `leap secrets`,
 `leap push`) fails with "You have yet to activate your Tensorleap license…", the
@@ -1128,6 +1153,10 @@ refused → wait a minute and rerun it. If they have no such email and more than
      Say that you did, why, and where the seed and limit live. Without the cap
      the push itself succeeds but the Evaluate is refused with a `LICENSE_LIMIT`
      message naming the counts.
+
+   **Additional set:** if `preprocess` returns a `DataStateType.additional` subset
+   and the user wasn't asked about it this session, ask now and wait for the answer
+   (apply it per Authoring order step 2) before step 5.
 5. **Run the push.** **The server, not your shell, is the source of truth**, and
    the ids of this push and its Evaluate are kept in `.tensorleap/runs.json`.
    Before any push or re-push, check for an earlier one: if that file exists, run
