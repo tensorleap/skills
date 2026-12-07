@@ -159,7 +159,7 @@ poetry run python scripts/tl_perf.py <subcommand> [options]
 | 12 | `compare --objective memory`: the memory fix costs more runtime than the triage allows | revert, or find a cheaper way to save the same memory |
 | 13 | `fit`: a metric/loss fails on a batch (`batch_blocked_by`); the recommendation is 1 until it is fixed | fix it (catalog D), re-run `fit` |
 | 20 | `online collect`: the run is still going | run the same command again (it resumes) |
-| 21 | `online collect`: the visualization's pace is steady | ask the user to stop the run in the Tensorleap UI, then run the same command again until exit 0 |
+| 21 | `online collect`: the visualization's pace is steady | stop the run with `leap run stop <run-id>` (leap CLI v0.0.166 or later; with an older CLI, ask the user to stop it in the Tensorleap UI), then run the same command again until exit 0 |
 
 Memory options: `profile --memory-samples N` (samples per state in the memory pass),
 `--no-memory`, `--no-import-costs`; `score --memory-symptom none|high|oom`, `--memory-gb`,
@@ -471,8 +471,8 @@ says yes** in 6.0. Diagnostics read the run; they never change server settings.
    - how long and how heavy: as long as a full evaluation of that dataset on their server
      — on a large dataset, hours. A long visualization runs only until its pace is steady
      over enough samples (the diagnostics need its pace and per-sample cost, not every
-     sample), and then you ask them to stop the run in the Tensorleap UI (the CLI can't
-     stop a run); a short one runs to the end. The server adds workers as it needs them and
+     sample), and then you stop the run with `leap run stop` (an older CLI than v0.0.166
+     can't: then you ask them to stop it in the Tensorleap UI); a short one runs to the end. The server adds workers as it needs them and
      stays busy until then;
    - the option: to test on less data, they can give a **cap** — the same number of
      samples for every state, like the integration's `sample_limit_per_split`. With a small
@@ -632,8 +632,10 @@ second diagnostics run (the 6A one-retry rule for a server-side rejection still 
    **Exit 21 = the visualization has what the diagnostics need**: a steady pace over enough
    samples (a fifth of the visualization, at least 200, at most 1,000), with at least a
    quarter of it and 5 minutes still to go — so a short or nearly finished visualization is
-   never cut. It printed the pace, the samples and the time a stop saves: tell the user in
-   one line to stop that run in the Tensorleap UI, then keep running the same command — it
+   never cut. It printed the pace, the samples and the time a stop saves: stop that run with
+   `leap run stop <run-id>` and tell the user in one line why. `leap run stop` arrived in leap
+   CLI v0.0.166; if `leap run -h` doesn't list `stop`, ask the user in one line to stop it in
+   the Tensorleap UI instead. Then keep running the same command — it
    reads the last logs and exits 0 once the run has stopped (the analysis projects the full
    visualization time from the steady pace). If the user wants the whole visualization instead, continue with
    `--full-visualization`. Exit 0 = the evaluation reached a terminal state and its final

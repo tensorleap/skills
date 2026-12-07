@@ -693,12 +693,14 @@ def _collect_loop(args, out, col):
             steady = visualization_steady(_polls(col.dir))
             if steady:
                 # Diagnostics need the visualization only until its pace is steady; the rest repeats
-                # the same measurements. The CLI cannot stop a run, so the user stops it.
+                # the same measurements. `leap run stop` (leap CLI v0.0.166+) stops it; an older CLI
+                # can't, and then the user stops it in the UI.
                 col.state["visualization_steady"] = steady
                 col.save()
                 print("tl_perf online collect: the visualization has what the diagnostics need — a steady %.2f "
                       "samples/s over %d samples (%d needed); %d of %d done, stopping now saves about %.0f min. "
-                      "Ask the user to stop run %s in the Tensorleap UI now, then run the same command again: it "
+                      "Stop run %s now with `leap run stop` (leap CLI v0.0.166+; with an older CLI, ask the user to "
+                      "stop it in the Tensorleap UI), then run the same command again: it "
                       "reads the last logs and ends when the run has stopped."
                       % (steady["rate"], steady["steady_samples"], steady["samples_needed"], steady["done"],
                          steady["total"], steady["saving_seconds"] / 60.0, ev_id or args.job))
@@ -4876,7 +4878,7 @@ def add_parser(sub, common, default_out):
                    help="return after this many seconds (exit 20 while the run is still going)")
     a.add_argument("--full-visualization", action="store_true",
                    help="follow the whole visualization (by default collect exits 21 once its pace is steady, "
-                        "so the user can stop the run)")
+                        "so the run can be stopped)")
     a.add_argument("--from-tar", default=None,
                    help="import a finished run from a `leap run logs --output` tar instead of polling "
                         "(only each worker's last lines survive: reduced coverage)")

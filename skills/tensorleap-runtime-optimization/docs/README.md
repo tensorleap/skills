@@ -108,8 +108,9 @@ When it runs unattended, it asks nothing and never runs online diagnostics.
 - **Online diagnostics (only after your yes).** Pushes the whole dataset (or your cap) as
   `<integration>-perf-diag-<yyyymmdd>`, runs the full evaluation with visualizations, and
   collects the server's logs while it runs. On a large dataset this can take hours. Once
-  the visualization's pace has held steady over enough samples, the assistant asks you to
-  **stop the run in the Tensorleap UI** (the CLI can't stop a run), because the rest of
+  the visualization's pace has held steady over enough samples, the assistant **stops the
+  run** with `leap run stop` (leap CLI v0.0.166 or later; with an older CLI it asks you to
+  stop it in the Tensorleap UI), because the rest of
   the visualization adds no new information. A short visualization runs to the end. The
   analysis covers the evaluation (with its start-up) and the visualization. Post-processing
   shows as one row of time and is not analyzed. Diagnostics only read the run: they never
