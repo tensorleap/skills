@@ -541,13 +541,12 @@ order:
    attaches.
 2. `@tensorleap_preprocess` (in `preprocess.py`) — return `list[PreprocessResponse]`
    with explicit `state=` and real, unique `sample_ids` (use the row index as the
-   id if natural ids aren't unique), applying the config-driven
-   per-split-balanced `sample_limit_per_split`. `sample_ids` must be a plain
-   Python list: call `.tolist()` on a NumPy array or pandas Index (`list(array)`
-   keeps NumPy scalars, which code-loader >= 1.0.215 rejects). Ids are `str` by
-   default; int ids need `sample_id_type=int` on every subset,
-   `@tensorleap_unlabeled_preprocess` included (not with simulations
-   (`@tensorleap_simulation`) or in instance mode — see
+   id if natural ids aren't unique), applying the config-driven per-split-balanced
+   `sample_limit_per_split`. `sample_ids` must be a plain Python list: call
+   `.tolist()` on a NumPy array or pandas Index (`list(array)` keeps NumPy scalars,
+   which code-loader >= 1.0.215 rejects). Ids are `str` by default; int ids need
+   `sample_id_type=int` on every subset, `@tensorleap_unlabeled_preprocess`
+   included (not with simulations (`@tensorleap_simulation`) or in instance mode —
    `.tensorleap/reference/element-instances.md`). Call it from `__main__` and run.
    **Additional set — a required question.** A subset with
    `state=DataStateType.additional` is a labeling candidate on the platform by
@@ -563,10 +562,11 @@ order:
      via `dataclasses.replace(leap_binder.leap_analysis_configuration, ...)` to
      keep its other fields (`.tensorleap/reference/authoring-order.md`, Step 2);
    - unlabeled → leave it unset;
-   - partly labeled → suggest a split: merge the unlabeled part into the
-     existing unlabeled source (the `unlabeled` subset, or what
-     `@tensorleap_unlabeled_preprocess` returns if the integration has one, or
-     a new `DataStateType.unlabeled` subset if there is none; each state appears
+   - partly labeled → suggest a split and name its costs
+     (`.tensorleap/reference/authoring-order.md`, Step 2): merge the unlabeled part
+     into the existing unlabeled source (the `unlabeled` subset, or what
+     `@tensorleap_unlabeled_preprocess` returns if the integration has one, or a
+     new `DataStateType.unlabeled` subset if there is none; each state appears
      once); keep the labeled part `additional`, flag off (server ≥ 1.6.109 only);
    - unsure → leave it unset; tell the user they'll be candidates (≥ 1.6.109).
 3. Inspect the model I/O contract (input names, dtypes, shapes without batch
@@ -1110,6 +1110,9 @@ refused → wait a minute and rerun it. If they have no such email and more than
      Say that you did, why, and where the seed and limit live. Without the cap
      the push itself succeeds but the Evaluate is refused with a `LICENSE_LIMIT`
      message naming the counts.
+
+   **Additional set:** if `preprocess` returns a `DataStateType.additional` subset
+   and the user wasn't asked about it this session, ask now (Authoring order step 2).
 5. **Run the push.** **The server, not your shell, is the source of truth**, and
    the ids of this push and its Evaluate are kept in `.tensorleap/runs.json`.
    Before any push or re-push, check for an earlier one: if that file exists, run

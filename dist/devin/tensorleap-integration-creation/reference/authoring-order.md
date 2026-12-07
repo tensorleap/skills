@@ -146,6 +146,12 @@ leap_binder.leap_analysis_configuration = dataclasses.replace(
     use_additional_set_as_unlabeled_candidate=False)  # code-loader >= 1.0.216
 ```
 
+The **partly labeled split** (skill.md, Authoring order step 2) has two costs to
+tell the user: the moved samples leave the additional set, so they lose that
+subset's own grouping (e.g. its own metrics and filters); and the GT encoders
+must now handle the unlabeled state — for an unlabeled sample return
+`np.array([], dtype=np.float32)`, never `None`.
+
 For a **remote store** (S3, Elasticsearch, …) `preprocess` **lists** the data and
 stores a **pointer per sample** — the key/URI, not the bytes — in
 `PreprocessResponse.data`; the actual download happens lazily in the encoders (see
