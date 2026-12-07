@@ -25,6 +25,13 @@ Memory pathologies (user-code memory pass):
   SYNTH_MEM_IMPORT     "1": imports pandas at module level and never uses it
   SYNTH_MEM_LATE_IMPORT "1": imports matplotlib at module level; only the visualizer uses it
   SYNTH_MEM_UNBOUNDED  "1": with SYNTH_CACHE, the shared decode cache is unbounded
+Element instances (registered only when SYNTH_INSTANCES > 0):
+  SYNTH_INSTANCES      N: every sample has N instances, from a masks encoder on "x"; a false-positive
+                       encoder returns 1 to 4 candidates per sample after inference
+  SYNTH_MASK_F64       "1": masks are returned as float64 (the engine keeps `mask > 0`, so float32
+                       or bool give the same rows: a lossless memory and runtime fix)
+  SYNTH_MASK_MS        extra cost of building one mask
+  SYNTH_MASK_SHIFT     "1": every mask covers other rows (a behavior change, for compare tests)
 """
 import functools
 import os
@@ -37,13 +44,18 @@ if os.environ.get("SYNTH_MEM_IMPORT") == "1":
     import pandas  # noqa: F401  (deliberately unused)
 if os.environ.get("SYNTH_MEM_LATE_IMPORT") == "1":
     import matplotlib.colors as mcolors  # only the visualizer needs it
-from code_loader.contract.datasetclasses import PredictionTypeHandler, PreprocessResponse
+from code_loader.contract.datasetclasses import ElementInstance, PredictionTypeHandler, PreprocessResponse
 from code_loader.contract.enums import DataStateType, LeapDataType
 from code_loader.contract.visualizer_classes import LeapHorizontalBar
 from code_loader.inner_leap_binder.leapbinder_decorators import (
     tensorleap_custom_loss, tensorleap_custom_metric, tensorleap_custom_visualizer,
     tensorleap_gt_encoder, tensorleap_input_encoder, tensorleap_integration_test,
     tensorleap_load_model, tensorleap_metadata, tensorleap_preprocess)
+if _instances := int(os.environ.get("SYNTH_INSTANCES", "0") or 0):
+    from code_loader.inner_leap_binder.leapbinder_decorators import (
+        tensorleap_element_instance_preprocess, tensorleap_false_positive_empty_gt,
+        tensorleap_false_positive_instances_encoder, tensorleap_instances_length_encoder,
+        tensorleap_instances_masks_encoder)
 
 LABELS = ["a", "b", "c", "d"]
 
@@ -61,17 +73,53 @@ KEPT_SLICE = np.full(_env_int("SYNTH_MEM_VIEW") * _MB // 8, 3.5)[:10] if _env_in
 DUP_A = DUP_B = None
 
 
-@tensorleap_preprocess()
-def preprocess():
+def _responses():
     global DUP_A, DUP_B
     if _env_int("SYNTH_MEM_DUP"):
         DUP_A = np.full(_env_int("SYNTH_MEM_DUP") * _MB // 8, 2.5)
         DUP_B = DUP_A.copy()
     n = _env_int("SYNTH_N", 16)
+    if _instances:   # element instances need string sample ids
+        return [PreprocessResponse(sample_ids=[str(i) for i in range(n)], data={"split": split}, state=state)
+                for split, state in (("train", DataStateType.training), ("val", DataStateType.validation))]
     return [
         PreprocessResponse(length=n, data={"split": "train"}, state=DataStateType.training),
         PreprocessResponse(length=n, data={"split": "val"}, state=DataStateType.validation),
     ]
+
+
+MASK_SIDE = 64
+
+
+def _mask(k):
+    _burn(_env_int("SYNTH_MASK_MS"))
+    mask = np.zeros((MASK_SIDE, MASK_SIDE), np.float64 if os.environ.get("SYNTH_MASK_F64") == "1" else np.float32)
+    row = (8 * k + (4 if os.environ.get("SYNTH_MASK_SHIFT") == "1" else 0)) % MASK_SIDE
+    mask[row:row + 8, :] = 1
+    return mask
+
+
+if _instances:
+    @tensorleap_instances_masks_encoder("x")
+    def instance_mask(idx, preprocess_response, instance_id):
+        return ElementInstance(name="object", mask=_mask(instance_id))
+
+    @tensorleap_instances_length_encoder("x")
+    def instance_length(idx, preprocess_response):
+        return _instances
+
+    @tensorleap_false_positive_instances_encoder("fp")
+    def false_positives(idx, preprocess_response, predictions):
+        n = int(np.argmax(np.asarray(predictions["classes"]))) + 1
+        return [ElementInstance(name="candidate", mask=_mask(k)) for k in range(n)]
+
+    @tensorleap_false_positive_empty_gt("label")
+    def fp_empty_gt(idx, preprocess_response):
+        return np.full_like(gt_encoder(idx, preprocess_response), np.nan)
+
+    preprocess = tensorleap_element_instance_preprocess(instance_length, instance_mask)(_responses)
+else:
+    preprocess = tensorleap_preprocess()(_responses)
 
 
 def _burn(ms):

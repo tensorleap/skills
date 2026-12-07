@@ -11,7 +11,7 @@ description: >
   with equivalence checks, validates on the Tensorleap server, and writes a
   report naming the remaining bottleneck with evidence.
 group: tensorleap
-version: 0.1.9
+version: 0.1.10
 globs: ["leap_integration.py", "leap.yaml"]
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -141,7 +141,7 @@ poetry run python {{scripts_dir}}/tl_perf.py <subcommand> [options]
 | `preflight` | environment, devices (and whether the model actually uses the GPU), code-loader features, integration validity, model load | `preflight.json` |
 | `floor` | the model alone: warm-up, P50/P90/P95/P99 per batch size, recommended batch size (throughput knee) → **the scoring unit** | `floor.json` |
 | `fit` | per-sample tensor size, rows per state, **measured** model memory per batch size, recommended batch size, and whether every metric/loss accepts a batch | `fit.json` |
-| `profile` | every wired component, run the way Tensorleap runs it (fresh processes per pass: generation, sorted-order what-if, visualizers, diagnostics, output snapshot, **user-code memory**); the first run becomes the equivalence **baseline** | `runs/NNN/profile.json`, `runs/NNN/memory.json`, `profile.json`, `baseline/` |
+| `profile` | every wired component, run the way Tensorleap runs it (fresh processes per pass: generation, sorted-order what-if, visualizers, diagnostics, output snapshot, **user-code memory**), including the element-instance encoders when the integration registers them; the first run becomes the equivalence **baseline** | `runs/NNN/profile.json`, `runs/NNN/memory.json`, `profile.json`, `baseline/` |
 | `score` | ranks candidates: expected seconds removable × confidence, with evidence; always triages memory (GREEN / AMBER / RED) and ranks **memory candidates** (`--objective memory` lists them first) | `score.json` |
 | `compare` | latest run: output equivalence vs the **baseline**; gain and memory vs the **last accepted run** (exit 0 makes it the new reference). `--objective memory` judges a memory fix: footprint drop, runtime within the triage tolerance | `runs/NNN/compare.json` |
 | `report` | renders your `report.json` into `report.md` and the published `report.html` (one self-contained page): Part 1 offline, Part 2 online (only after an approved diagnostics run) | `report.md`, `report.html` |
@@ -290,6 +290,14 @@ equivalence check only covers branches the sampled data executes.
    run also becomes the **baseline** for equivalence, taken twice to detect
    nondeterministic outputs. For a large or slow dataset use `--samples` / `--max-seconds`
    to keep one run within minutes; keep the same settings for every later run.
+   **Element instances.** When the integration registers a `@tensorleap_instances_masks_encoder`
+   or a `@tensorleap_false_positive_instances_encoder`, `profile` runs it on every state,
+   unlabeled included, and reports it under `instances`. An instance row is built the way the
+   evaluation builds it, `get_sample(parent, instance_id=k)`, so the parent's encoders run
+   again for every instance and show there. The false-positive encoder runs per batch after
+   inference. The summary lists, per encoder, the instances and mask bytes per sample and every
+   mask shape and dtype returned. Instance rows (`<parent>_<k>`) are not counted as samples.
+   An integration without these encoders gets no `instances` block: there is nothing to profile.
 2. `tl_perf score --static tensorleap/runtime-optimization/static.json` (plus
    `--memory-symptom` / `--memory-gb` from Phase 1).
 
@@ -400,7 +408,8 @@ Rules of the loop:
             reads, copies and intermediates kept until the end. No explanation -> no change.
 3. CHANGE   one fix from the memory classes of the catalog (M1-M12). The narrower dtype,
             the codes for repeated strings, the slice, the dropped column must leave every
-            output identical — if not, it is a Phase 5 option.
+            output identical — if not, it is a Phase 5 option (a return type is not: see
+            "Return types" below).
 4. MEASURE  tl_perf profile   then   tl_perf compare --objective memory
 5. DECIDE   exit 0  -> keep: commit ("mem(<component>): <change> — X -> Y GB per worker,
                        outputs equivalent, runtime +Z%"), log it, `tl_perf score`, go to 1
@@ -425,6 +434,15 @@ Rules of the memory loop:
   reads — those change outputs. `compare` will say so; offer them in Phase 5.
 - A runtime fix that the memory loop later undoes needs both verdicts: keep the memory fix
   only if `compare --objective memory` accepts it with the runtime cost in tolerance.
+- **Return types.** An encoder may return a more expensive type than the engine needs: float64
+  where float32 holds the same values, a 0/1 mask as float64, a grid with an extra axis. Change
+  it **without asking** when all three hold: the engine accepts the new type for that handler;
+  `compare` finds every output identical (masks are compared as the engine keeps them, one
+  2-D grid of `mask > 0`, so a dtype change that keeps the grid is identical); and it costs
+  **less runtime and less memory**. If any of the three fails, leave the type as it is: it is
+  not a Phase 5 option and not a finding for the user. Which types are accepted depends on
+  the handler and on what else in the integration reads the value (a metric or visualizer
+  that reads the mask), so check them; never assume one type is always right.
 
 ## Phase 5 — Behavior-changing options (consent required)
 
@@ -483,7 +501,12 @@ says yes** in 6.0. Diagnostics read the run; they never change server settings.
 Prove the optimized integration still **works** on the Tensorleap server: every component
 runs there without errors. This is a smoke test, not a runtime measurement (Phases 1–4
 measured runtime), so it runs on a **small subset — about 50 samples per state** — and
-finishes in minutes. **Push by default, don't ask**, unless the user said not to push. Use
+finishes in minutes. It is also the **memory check**: it runs the evaluation as the server
+runs it, so a worker that runs out of memory shows here, not in an estimate. The cap keeps
+**every state**, unlabeled included. When the integration registers element-instance
+encoders (`instances` in `profile.json`), use **500 samples per state**: instance rows and
+false-positive masks add up over the run, and a subcoco evaluate whose masks had an extra
+axis ran its worker out of memory only after about 300 samples. **Push by default, don't ask**, unless the user said not to push. Use
 the batch size from Phase 1 (`recommended_batch_size` in the last `fit.json`, run after
 every batch-support fix), capped at the subset size. Log it and its reason: the floor knee,
 memory, or a fixed model batch. A batch of 1 needs one of those reasons; it is never a
@@ -499,6 +522,9 @@ at least as well, so don't go below it.
    - list of ids: `sample_ids[:50]`;
    - grouped response: the first groups that together hold about 50 samples;
    - `length=` form: `length=min(length, 50)`.
+
+   With `@tensorleap_element_instance_preprocess`, cap the function it decorates the same
+   way (with 500); the instance rows follow their parents.
 
    Mark it `# smoke-validation cap: not for merge`; don't commit it. Check that the capped
    integration still loads: `tl_perf preflight --out tensorleap/runtime-optimization/smoke`
@@ -565,7 +591,9 @@ at least as well, so don't go below it.
    sizes or flags.
 10. Outcome: **FINISHED** → update `server_validation` in `report.json` (status, duration,
     `"notes": "smoke subset: <n> samples per state"`), re-run `tl_perf report`, and commit
-    the update. **FAILED** → `leap run logs <run-id>`; an out-of-memory failure means the
+    the update. Read `leap run logs <run-id>` for out-of-memory kills or restarted workers
+    first: a run that finished only after a restart is a memory failure, handled like
+    FAILED below. **FAILED** → `leap run logs <run-id>`; an out-of-memory failure means the
     batch size or a cache is too large for the server: lower `-b` (re-run `fit` with the
     server's memory) and re-push with `-o <version> -u metric`. Any other error is an
     integration bug: fix it in the optimized code, re-verify with `compare`, and
