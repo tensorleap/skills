@@ -565,7 +565,7 @@ order:
    which code-loader >= 1.0.215 rejects). Ids are `str` by default; int ids need
    `sample_id_type=int` on every subset, `@tensorleap_unlabeled_preprocess`
    included (not with simulations (`@tensorleap_simulation`) or in instance mode —
-   `{{reference_dir}}/element-instances.md`). Call it from `__main__` and run.
+   see `{{reference_dir}}/element-instances.md`). Call it from `__main__` and run.
    **Additional set — a required question.** A subset with
    `state=DataStateType.additional` is a labeling candidate on the platform by
    default (Label Next, Unlabelled Data, aggressor fixing) on server release
@@ -1063,11 +1063,11 @@ Once the structured parse is clean, ship it to the platform **from the repo root
 (where `leap.yaml` / `leap_integration.py` live).
 **Push by default — don't ask.** As soon as the integration validates, proceed
 through the steps below automatically (switch `data_root` to the remote volume,
-ensure a project, upload the model, run `leap push … --eval`). Only **hold and
-leave the code unpushed** if the user **explicitly asked** not to push yet (or to
-review first). If a project name is genuinely required and can't be inferred,
-create a sensible one or ask for just that — don't turn the whole push into a
-yes/no question.
+ensure a project, upload the model, run `leap push … --eval`). Only **hold and leave
+the code unpushed** if the user **explicitly asked** not to push yet (or to review
+first). If a project name is genuinely required and can't be inferred, create a
+sensible one or ask for just that — don't turn the whole push into a yes/no
+question. The one question allowed before a push is step 4's additional-set check.
 
 **License not activated.** If a step below (`leap projects`, `leap secrets`,
 `leap push`) fails with "You have yet to activate your Tensorleap license…", the
@@ -1130,7 +1130,8 @@ refused → wait a minute and rerun it. If they have no such email and more than
      message naming the counts.
 
    **Additional set:** if `preprocess` returns a `DataStateType.additional` subset
-   and the user wasn't asked about it this session, ask now (Authoring order step 2).
+   and the user wasn't asked about it this session, ask now and wait for the answer
+   (apply it per Authoring order step 2) before step 5.
 5. **Run the push.** **The server, not your shell, is the source of truth**, and
    the ids of this push and its Evaluate are kept in `.tensorleap/runs.json`.
    Before any push or re-push, check for an earlier one: if that file exists, run

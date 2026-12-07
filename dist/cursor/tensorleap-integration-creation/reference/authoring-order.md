@@ -146,11 +146,14 @@ leap_binder.leap_analysis_configuration = dataclasses.replace(
     use_additional_set_as_unlabeled_candidate=False)  # code-loader >= 1.0.216
 ```
 
-The **partly labeled split** (skill.md, Authoring order step 2) has two costs to
-tell the user: the moved samples leave the additional set, so they lose that
-subset's own grouping (e.g. its own metrics and filters); and the GT encoders
-must now handle the unlabeled state — for an unlabeled sample return
-`np.array([], dtype=np.float32)`, never `None`.
+The **partly labeled split** (skill.md, Authoring order step 2) has costs to tell
+the user: the moved samples leave the additional set, so they lose that subset's
+own grouping (e.g. its own metrics and filters), and they get no ground truth (GT
+encoders are not called for unlabeled samples), so no GT-based loss or metrics.
+Metadata functions still run on them, so metadata that reads labels must handle a
+sample without labels. The merged ids must not collide with the ids already in the
+unlabeled source: two sources that both use the row index collide, so prefix them
+(e.g. `f"additional/{i}"`).
 
 For a **remote store** (S3, Elasticsearch, …) `preprocess` **lists** the data and
 stores a **pointer per sample** — the key/URI, not the bytes — in
