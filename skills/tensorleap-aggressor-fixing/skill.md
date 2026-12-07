@@ -281,15 +281,19 @@ validation labels move the baseline every later number is compared to.
 1. **Build the review page** as `{{reference_dir}}/label-review.md`
    describes, with the layout for the task (classification, detection or
    segmentation). It holds the A.1 candidates and the random audit, shuffled
-   together. Tell the user how many items there are and about how long they
-   take, open the page, and wait.
-2. **Read the verdicts back** and give the summary: confirmed wrong inside
-   the cluster and in the audit, unsure, and what goes to re-annotation. A
-   high confirmed share in the audit means the problem is wide: say so and
-   re-rank the plan before training (A.1); the change is approved like any
-   plan change.
-3. **Apply the verdicts** to a copy of the user's labels, never in place,
-   and say where the copy is. Items marked to re-annotate go to the user's
+   together. Serve it with `{{scripts_dir}}/review_server.py`, tell the user
+   how many items there are and about how long they take, open the page,
+   and wait for the server's `saved:` line (the user pressed Finish).
+2. **Read the verdicts back** and give the summary (`label-review.md`,
+   summary): confirmed wrong inside the cluster and in the audit, unsure,
+   ignored, and what goes to re-annotation. A high confirmed share in the
+   audit means the problem is wide: say so and re-rank the plan before
+   training (A.1); the change is approved like any plan change. With unsure
+   items the share is a range; decide only when both ends agree.
+3. **Apply the verdicts** to a copy of the user's labels, in their own
+   format, never in place, and check that the user's data loader reads the
+   copy (`label-review.md`, applying the verdicts). Say where the copy and
+   its change log are. Items marked to re-annotate go to the user's
    annotation tool; training waits for them only if the plan says so.
 4. **Re-score the user's model on the corrected validation labels.** This
    is the new baseline and the noise reference is recomputed on it
@@ -297,6 +301,14 @@ validation labels move the baseline every later number is compared to.
    labels, so the label fix and the model fix are never mixed in one number.
    If validation labels came from the model's own predictions, state their
    count with every number (`label-review.md`, validation).
+5. **Offer one Tensorleap evaluation of the user's original model on the
+   corrected labels**, before any training. Failure modes that disappear
+   there were label problems; the ones that remain are what the retrain
+   must fix, and the plan's targets are narrowed to them. It costs one
+   evaluation (section 1): recommend it when evaluation is cheap or many
+   validation labels changed, and leave it as the user's choice otherwise.
+   The integration must read the corrected labels; push it as a new
+   version of the same project, with the same model.
 
 The labels pushed to Tensorleap are not changed by this step: the next
 evaluation (section 8) needs the corrected labels in the user's dataset,

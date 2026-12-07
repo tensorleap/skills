@@ -6,10 +6,20 @@ model predictions. It records decisions; it never draws.
 
 ## What the page is
 
-- One self-contained local HTML file in the work dir, with its images next
-  to it. On a desktop machine open it in the user's browser (`open` on
-  macOS, `xdg-open` on Linux); over SSH or without a display, give the path
-  and a one-line way to serve it and tunnel to it.
+- One self-contained HTML file in its own folder in the work dir, with its
+  images next to it. Serve the folder with the skill's
+  `review_server.py <folder>` (its path is in `SKILL.md` section 7.5; run
+  it in the background): it listens on 127.0.0.1 only and prints `serving: <url>`.
+  On a desktop machine open that URL in the user's browser (`open` on
+  macOS, `xdg-open` on Linux); over SSH or without a display, give the URL
+  and the `ssh -L <port>:127.0.0.1:<port> <host>` tunnel. Port taken (exit
+  3): pass another with `--port`.
+- **Finish** sends the verdicts to the server, which writes
+  `<folder>/verdicts.json`, prints `saved: <path> (<n> verdicts)` and
+  exits. That line is your signal that the review is done: read the file
+  from there, never ask the user to find it. **Export** (a file download)
+  stays as the fallback when the page was opened without the server; then
+  ask for the downloaded file's path.
 - Images come from the user's data on disk, through their own loaders, not
   from the platform. Nothing leaves the machine.
 - One item at a time, with keyboard shortcuts for every action, a progress
@@ -18,8 +28,10 @@ model predictions. It records decisions; it never draws.
 - **Candidates and audit items are shuffled together and look the same.**
   The user must not know which items came from the cluster and which are the
   random audit (A.1); otherwise the audit share is not honest.
-- Every item can be marked **unsure**. Unsure is not a verdict: it is left
-  out of the corrected labels and counted in the summary.
+- Every item can be marked **unsure**: the reviewer cannot decide, so they
+  do not guess. A forced guess adds label noise and skews the audit share.
+  Unsure is not a verdict: the label stays as it is, the item is left out of
+  the corrected labels, and it is counted in the summary (below).
 
 ## The verdict file
 
@@ -91,6 +103,25 @@ integration code (`tl_get_integration_code`) tell you which it is.
   class, void (ignore index), re-annotate, unsure.
 - Boundary work needs drawing: it goes to re-annotate, never into the page.
 
+## Ignore and void
+
+Ignore (detection) and void (segmentation) leave an area out of training
+and scoring: the model is neither rewarded nor penalized there. They are for
+what nobody could label (a crowd, heavy occlusion, too small or blurred),
+not for objects that are hard but clear.
+
+- **Check support before you offer them.** Read the user's training code and
+  their metric code: does the loss skip ignore boxes or an ignore index, and
+  does the metric? If both do, offer the action. If not, hide it, or offer
+  it with the workaround you will apply and say which: gray out or blur the
+  area in the image, or drop the image (classification's "not learnable"
+  drops the image).
+- **Watch the share.** Ignoring hard objects makes the score look better
+  without the model improving. In the summary, count ignores and voids per
+  target group; a group where more than about a tenth of the reviewed items
+  were ignored gets a warning, and its score is reported with and without
+  them.
+
 ## Re-annotate
 
 What needs drawing (a new box, a boundary, a region the model did not find)
@@ -111,5 +142,37 @@ training split, `accept_prediction` is fine.
 ## Summary after the review
 
 Read the file back and give, per split and per source (candidate or audit):
-items reviewed, confirmed wrong (by action), unsure, and to re-annotate.
-The audit's confirmed-wrong share decides local or wide (A.1).
+items reviewed, confirmed wrong (by action), unsure, ignored or void, and to
+re-annotate.
+
+- **The audit share is a range when items are unsure**: from "every unsure
+  item was right" to "every unsure item was wrong". It decides local or
+  wide (A.1) only when both ends point the same way; when they do not, take
+  a closer look at the unsure audit items (below) before deciding.
+- **Unsure items get a follow-up**, one of: more context on a second pass
+  (full resolution, neighboring frames, metadata), a domain expert the user
+  names, or re-annotation. Say which and why.
+- **Unsure items clustered between the same two classes** (car and van, for
+  example) are a finding of their own: the class definitions are ambiguous.
+  Report it as a labeling-guideline problem; more data will not fix it, and
+  the group it touches may not be learnable as labeled.
+
+## Applying the verdicts
+
+The verdict file is the same for every task; the user's labels are not.
+
+1. **Find the label format** from the user's data loader and the integration
+   (`tl_get_integration_code`): a class column in a CSV, COCO JSON, YOLO
+   text files, mask images, or the user's own.
+2. **Write the corrected copy** in that same format, in a new folder or file
+   next to the original, never over it. Convert each action: relabel and
+   change class rewrite the class, accept writes the model's box or region,
+   delete removes it, ignore and void as the support check above decided,
+   keep and unsure change nothing. Items to re-annotate are left as they are
+   in the copy and listed for the annotation tool.
+3. **Check the copy loads.** Run the user's own data loader on the corrected
+   labels before any training: it reads every sample, the counts match the
+   original minus what was deleted or dropped, and the changed items show
+   their new label. A copy that fails this is fixed before anything else.
+4. **Keep a change log**: one row per changed label, old and new value,
+   so the user can review or revert it.
