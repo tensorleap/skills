@@ -1048,8 +1048,8 @@ through the steps below automatically (switch `data_root` to the remote volume,
 ensure a project, upload the model, run `leap push … --eval`). Only **hold and leave
 the code unpushed** if the user **explicitly asked** not to push yet (or to review
 first). If a project name is genuinely required and can't be inferred, create a
-sensible one or ask for just that — don't turn the whole push into a yes/no
-question. The one question allowed before a push is step 4's additional-set check.
+sensible one or ask for just that — don't turn the whole push into a yes/no question.
+The only other question allowed before a push is step 4's additional-set check.
 
 **License not activated.** If a step below (`leap projects`, `leap secrets`,
 `leap push`) fails with "You have yet to activate your Tensorleap license…", the

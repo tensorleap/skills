@@ -153,7 +153,8 @@ encoders are not called for unlabeled samples), so no GT-based loss or metrics.
 Metadata functions still run on them, so metadata that reads labels must handle a
 sample without labels. The merged ids must not collide with the ids already in the
 unlabeled source: two sources that both use the row index collide, so prefix them
-(e.g. `f"additional/{i}"`).
+(str ids, e.g. `f"additional/{i}"`; with `sample_id_type=int`, offset them past the
+largest existing id instead).
 
 For a **remote store** (S3, Elasticsearch, …) `preprocess` **lists** the data and
 stores a **pointer per sample** — the key/URI, not the bytes — in
