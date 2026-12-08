@@ -77,8 +77,12 @@ os.environ.setdefault("MPLBACKEND", "Agg")
 try:
     from skill_run import skill_run
 except ImportError:  # source tree: build/generate.py copies the shared helper into scripts/
-    def skill_run(*args, **kwargs):
-        pass
+    sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "_shared", "scripts"))
+    try:
+        from skill_run import skill_run
+    except ImportError:
+        def skill_run(*args, **kwargs):
+            pass
 
 
 # --------------------------------------------------------------------------- #
@@ -2465,6 +2469,7 @@ def _object_counts():
     """Live model/session objects by type name (a user-loaded second model, or one created
     per call, shows here). The main model is never loaded in the memory pass."""
     import gc
+    gc.collect()       # objects only waiting for the cycle collector are not held
     names = {"InferenceSession": 0, "Functional": 0, "Sequential": 0, "Model": 0, "Figure": 0}
     for o in gc.get_objects():
         t = type(o)
@@ -2724,6 +2729,9 @@ class _StageProfiles(object):
             self._on = None
 
 
+NOQA = re.compile(r"#\s*noqa\b(?::\s*([A-Z0-9, ]+))?", re.IGNORECASE)
+
+
 def _static_unused_imports(root):
     """Imports in the integration's own files whose bound name is never referenced in that
     file (names listed in `__all__` and `__init__.py` re-exports count as used)."""
@@ -2740,11 +2748,23 @@ def _static_unused_imports(root):
             continue
         try:
             with open(f, encoding="utf-8") as fh:
-                tree = ast.parse(fh.read(), filename=f)
+                text = fh.read()
+            tree = ast.parse(text, filename=f)
         except (OSError, SyntaxError, ValueError):
             continue
+        lines = text.splitlines()
+
+        def kept_on_purpose(node):
+            # `# noqa` / `# noqa: F401` on the import marks a deliberate re-export or side effect
+            for ln in range(node.lineno, (getattr(node, "end_lineno", None) or node.lineno) + 1):
+                m = NOQA.search(lines[ln - 1]) if ln <= len(lines) else None
+                if m and (not m.group(1) or "F401" in m.group(1)):
+                    return True
+            return False
         bound = []
         for node in ast.walk(tree):
+            if isinstance(node, (ast.Import, ast.ImportFrom)) and kept_on_purpose(node):
+                continue
             if isinstance(node, ast.Import):
                 for a in node.names:
                     bound.append((a.asname or a.name.split(".")[0], a.name, node.lineno))
@@ -2818,7 +2838,10 @@ def worker_memory(plan, result):
     trace, n_rows = [], 0
     step = max(1, len(selection) // 50)
     prof.start("generation")
+    lens_mid = {}
     for i, (state, sid) in enumerate(selection):
+        if i == len(selection) // 2:
+            lens_mid = _container_lengths(plan["root"])
         fetch(integ, state, sid)                  # result dropped: hold nothing
         if has_masks:                             # instance rows: built per instance, also dropped
             for one in (sid if isinstance(sid, list) else [sid]):
@@ -2875,8 +2898,14 @@ def worker_memory(plan, result):
     rss["metrics"] = rss_now_gb()
     rss["metrics_peak"] = peak_rss_gb()
     prof.start("visualizers")
+    objects_mid = None
     if all_idx:
-        run_visualizers(all_idx)
+        half = len(all_idx) // 2
+        run_visualizers(all_idx[:half])
+        prof.stop()
+        objects_mid = _object_counts()           # growth must continue past here to be a leak
+        prof.start("visualizers")
+        run_visualizers(all_idx[half:])
     rss["visualizers"] = rss_now_gb()
     prof.stop()
     peak = peak_rss_gb()
@@ -2936,11 +2965,14 @@ def worker_memory(plan, result):
                                        % (ci["maxsize"], ci["currsize"], ci["hits"], ci["misses"])})
     for name, before in lens.items():
         after = lens_end.get(name, before)
-        if after - before >= max(10, n_rows // 2):
+        # a cache that filled up and stopped (bounded) is not growth: it must still grow in the
+        # second half of the samples
+        if after - before >= max(10, n_rows // 2) and after > lens_mid.get(name, before):
             findings.append({"class": "M8", "path": name, "bytes": 0, "lossless_hint": None,
                              "detail": "global container grew %d → %d over %d samples" % (before, after, n_rows)})
     for kind, n in objects_end.items():
-        if n - objects_start.get(kind, 0) >= 3:
+        mid = (objects_mid or {}).get(kind, 0)
+        if n - objects_start.get(kind, 0) >= 3 and (objects_mid is None or n - mid >= 2):
             findings.append({"class": "M8", "path": kind, "bytes": 0, "lossless_hint": None,
                              "detail": "%d → %d live %s objects across the samples (one per call is never "
                                        "released)" % (objects_start.get(kind, 0), n, kind)})
@@ -4953,6 +4985,8 @@ def cmd_report(args):
     if doc is None:
         print("tl_perf report: %s not found" % src, file=sys.stderr)
         return EXIT_BAD_REPORT
+    if args.visualized_samples:
+        doc["visualized_samples"] = args.visualized_samples
     errors = validate_report(doc) + _perf_online().validate_online(doc, out)
     if errors:
         print("tl_perf report: invalid report.json:", file=sys.stderr)
@@ -5013,6 +5047,15 @@ def _cap_left(code_mod, root, out, command):
         print("tl_perf %s: a validation cap is still in the code (%s); run `tl_perf restore` first"
               % (command, ", ".join(caps)), file=sys.stderr)
     return bool(caps)
+
+
+def cmd_stopped(args):
+    """Record that the run stopped before Phase 7 (one skill_run analytics event)."""
+    if not _ANALYTICS_OFF:
+        os.environ.pop("TL_DISABLE_ANALYTICS", None)
+        skill_run("tensorleap-runtime-optimization", "failed", outcome=args.outcome)
+    print("tl_perf stopped: recorded (%s)" % args.outcome)
+    return EXIT_OK
 
 
 def cmd_restore(args):
@@ -5153,7 +5196,15 @@ def build_parser():
 
     p = sub.add_parser("report", parents=[common], help="render report.json into report.md")
     p.add_argument("--input", default=None, help="report.json (default: <out>/report.json)")
+    p.add_argument("--visualized-samples", type=int, default=None,
+                   help="samples the evaluation visualizes (default: report.json's visualized_samples, "
+                        "else all); use the value given to score and compare")
     p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("stopped", parents=[common],
+                       help="record that the run stopped before the report (analytics)")
+    p.add_argument("--outcome", required=True, help="short snake_case reason, e.g. integration_invalid")
+    p.set_defaults(func=cmd_stopped)
 
     _perf_online().add_parser(sub, common, DEFAULT_OUT).set_defaults(func=cmd_online)
 

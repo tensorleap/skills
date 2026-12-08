@@ -23,6 +23,8 @@
 #   3  not authenticated — guide `leap auth login`, then re-run
 #   6  the CLI points at localhost but no server answers — ask whether the server is
 #      remote (reachable through a port-forward) or needs to be started
+#   7  local server not ready to store an evaluation: host disk 85% full or more, or
+#      Elasticsearch red — free disk space (or troubleshoot the server), then re-run
 #
 set -uo pipefail
 
@@ -39,8 +41,12 @@ if [[ -z "${TL_SKILL_NO_UPDATE:-}" && -f "$(dirname "$0")/self_update.sh" ]]; th
   [[ $rc -eq 10 ]] && TL_SKILL_NO_UPDATE=1 exec "$0" "$@"
 fi
 
-# Skills level this skill needs from the server (see compat_check.sh).
-TL_CLI="$TL_CLI" bash "$(dirname "$0")/compat_check.sh" 0
+# Skills level this skill needs from the server (see compat_check.sh). The installed skill
+# carries the shared helper next to this script; a source checkout keeps it in skills/_shared.
+HERE="$(dirname "$0")"
+for c in "$HERE/compat_check.sh" "$HERE/../../_shared/scripts/compat_check.sh"; do
+  if [[ -f "$c" ]]; then TL_CLI="$TL_CLI" bash "$c" 0; break; fi
+done
 
 echo "Tensorleap server-validation preflight"
 
@@ -85,11 +91,41 @@ case "$HOST" in
       exit 6
     fi
     pass "Server" "local ($URL)"
+    LOCAL=1
     ;;
   *)
     pass "Server" "remote ($URL)"
+    LOCAL=0
     ;;
 esac
+
+# 4. Local server only: host disk and Elasticsearch -----------------------------
+# Elasticsearch stops writing new indices when its disk is 90% full: the push still succeeds,
+# and the evaluation then hangs in Data Loader Preparation with no error. A remote server's
+# disk is not this machine's, so these checks are skipped there.
+if [[ "$LOCAL" == 1 ]]; then
+  DISK_PCT="$(df -P "${TL_DATA_DIR:-$HOME}" 2>/dev/null | awk 'NR==2 {gsub("%","",$5); print $5}')"
+  if [[ -n "$DISK_PCT" && "$DISK_PCT" -ge 85 ]]; then
+    fail "Host disk" "${DISK_PCT}% used (Elasticsearch stops writing at 90%)"
+    note "Free disk space (docker system prune, old datasets) to below 85%, then re-run this gate."
+    echo; echo "STOP — free disk space before the validation push."
+    exit 7
+  fi
+  [[ -n "$DISK_PCT" ]] && pass "Host disk" "${DISK_PCT}% used"
+  ES="$("$TL_CLI" server tools kubectl --request-timeout=20s -n tensorleap get elasticsearch \
+        -o 'jsonpath={.items[0].status.health}' 2>/dev/null)"
+  case "$ES" in
+    green|yellow) pass "Elasticsearch" "$ES" ;;
+    red)
+      fail "Elasticsearch" "red: new data can't be written"
+      note "Often a full disk. Free space, wait for yellow or green, then re-run this gate;"
+      note "if it stays red, it is a server problem: use the tensorleap-troubleshoot skill."
+      echo; echo "STOP — the server can't store an evaluation now."
+      exit 7
+      ;;
+    *) printf '  [SKIP] %-22s %s\n' "Elasticsearch" "health not readable here" ;;
+  esac
+fi
 
 echo
 echo "READY — the optimized integration can be pushed and validated on $URL."

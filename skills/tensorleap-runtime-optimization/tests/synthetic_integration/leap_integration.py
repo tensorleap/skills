@@ -42,7 +42,7 @@ import numpy as np
 import onnxruntime as ort
 
 if os.environ.get("SYNTH_MEM_IMPORT") == "1":
-    import pandas  # noqa: F401  (deliberately unused)
+    import pandas  # deliberately unused (a noqa here would hide it from the unused-import check)
 if os.environ.get("SYNTH_MEM_LATE_IMPORT") == "1":
     import matplotlib.colors as mcolors  # only the visualizer needs it
 from code_loader.contract.datasetclasses import ElementInstance, PredictionTypeHandler, PreprocessResponse

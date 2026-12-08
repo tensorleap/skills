@@ -117,7 +117,7 @@ out-of-memory failures.
   Claude Code or Cursor, and the leap CLI's device id and, once signed in, the Tensorleap user
   id; `TL_DISABLE_ANALYTICS=1` turns it off). When you stop
   before Phase 7 — a blocker you cannot clear, or the user's request — run
-  `python3 scripts/skill_run.py tensorleap-runtime-optimization failed --outcome <short_snake_case_reason>`.
+  `tl_perf stopped --outcome <short_snake_case_reason>`.
 - **Run every `leap` command on its own:** no `| grep`, `| tail`, `; echo …`, `&& …` or
   `$(leap …)` around it. Codex runs `leap` outside its sandbox only when a rule allows `leap`
   and the whole command is that `leap` command. **Under Codex** that also rules out `&` and
@@ -179,7 +179,8 @@ Memory options: `profile --memory-samples N` (samples per state in the memory pa
    `requirements.txt` → the venv the user runs it with). Everything below runs in it.
 2. **Repo state (git repos only).** `git status`. If there are uncommitted changes, **ask**
    whether to commit them first — never mix the user's work with optimization commits. Then
-   create a branch: `git switch -c tensorleap-runtime-optimization`. (`tl_perf` gives its
+   create a branch: the name the user gave, else `<current branch>-optimized` (`git switch -c
+   <branch>-optimized`; add a suffix if it exists). (`tl_perf` gives its
    output directory its own `.gitignore`: only the report, the log and `static.json` are
    ever committed.)
 3. **`tl_perf preflight`.** Act on the exit code (table above). Note in the log: device,
@@ -210,7 +211,11 @@ Memory options: `profile --memory-samples N` (samples per state in the memory pa
    them they have 5 minutes to sign in, and wait for that command until it prints
    `Saved credentials`.
    Exit 6 → ask whether the server is remote (port-forward) or must be started, when you
-   reach Phase 6.
+   reach Phase 6. Exit 7 (local server) → the host disk is 85% full or more, or
+   Elasticsearch is red: Elasticsearch stops writing at 90% disk, and an evaluation then
+   hangs in Data Loader Preparation without an error. Ask the user to free disk space and
+   re-run the check before Phase 6; if Elasticsearch stays red, point them to the
+   `tensorleap-troubleshoot` skill.
 
 **GATE:** `preflight` exits 0 (or 4 with the CPU-floor caveat noted).
 
@@ -290,7 +295,11 @@ equivalence check only covers branches the sampled data executes.
 1. `tl_perf profile` (defaults: 200 samples per state, 50 visualized samples). The first
    run also becomes the **baseline** for equivalence, taken twice to detect
    nondeterministic outputs. For a large or slow dataset use `--samples` / `--max-seconds`
-   to keep one run within minutes; keep the same settings for every later run.
+   to keep one run within minutes; keep the same settings for every later run. **Check the
+   floor first:** a profile runs the model on every profiled sample (and again for the
+   snapshot), so with CPU inference of seconds per sample one default profile takes about
+   25 minutes or more. Choose `--samples` up front so a run takes minutes (for example
+   `--samples 20` at ~9 s per sample), and use the same value for every profile.
    **Element instances.** When the integration registers a `@tensorleap_instances_masks_encoder`
    or a `@tensorleap_false_positive_instances_encoder`, `profile` runs it on every state,
    unlabeled included, and reports it under `instances`. An instance row is built the way the
@@ -542,19 +551,46 @@ at least as well, so don't go below it.
    inferred). Version name: `<integration>-perf-smoke-<yyyymmdd>`.
 3. **Cap the subset in place**, on the last accepted code (step 6 removes it with
    `tl_perf restore`). In the `@tensorleap_preprocess` function, cap each state right where
-   its `PreprocessResponse` is built — and change nothing else:
-   - list of ids: `sample_ids[:50]`;
-   - grouped response: the first groups that together hold about 50 samples;
-   - `length=` form: `length=min(length, 50)`.
+   its `PreprocessResponse` is built — and change nothing else. Keep a **seeded random sample**
+   of each state, the same subset on every run: the first 50 of a sorted list are often one
+   class, one folder or one sequence. Pick **positions**, and take the same positions from
+   every per-sample list the encoders index the same way (paths, labels, boxes):
+   - list of ids:
+     ```python
+     # smoke-validation cap: not for merge
+     import random
+     keep = sorted(random.Random(0).sample(range(len(sample_ids)), min(50, len(sample_ids))))
+     sample_ids = [sample_ids[i] for i in keep]
+     ```
+     (and `paths = [paths[i] for i in keep]` for each parallel list);
+   - grouped response: whole groups, at random, until about 50 samples:
+     ```python
+     # smoke-validation cap: not for merge
+     import random
+     kept, n = [], 0
+     for g in random.Random(0).sample(groups, len(groups)):
+         if n >= 50:
+             break
+         kept.append(g)
+         n += len(g)
+     ```
+     then build the response from `kept`;
+   - `length=` form: the encoders read position `idx` of something in `data`; pick positions
+     the same way and narrow what they read, e.g.
+     `data["items"] = [data["items"][i] for i in keep]` and `length=len(keep)`. When `data`
+     is a dataset object with no list to narrow, store `keep` in `data` and map
+     `idx -> keep[idx]` where the encoders read it.
 
    With `@tensorleap_element_instance_preprocess`, cap the function it decorates the same
    way (with 500); the instance rows follow their parents.
 
-   Mark it `# smoke-validation cap: not for merge`; don't commit it. Check that the capped
+   Mark each changed place `# smoke-validation cap: not for merge`; don't commit it. Check that the capped
    integration still loads: `tl_perf preflight --out tensorleap/runtime-optimization/smoke`
    (exit 0; the separate `--out` keeps the real `preflight.json` intact).
 4. **Reconcile first — the server is the source of truth:** `leap run list -t Push`; if a
-   push for this project is still in flight, wait for it; never re-push blind.
+   push for this project is still in flight, wait for it; never re-push blind. If the project
+   or the secret that `leap.yaml` names doesn't exist on this server, stop and ask the user
+   (the integration skill normally sets them up); don't create or remove them yourself.
 5. Push, as a background shell:
    - **Current CLIs** — `leap push -h` says that with `--eval`, `--no-wait` lets the
      server run the evaluation itself once the push finishes:
@@ -568,7 +604,7 @@ at least as well, so don't go below it.
      `--no-wait` — there, `--eval` creates the Evaluate from your machine after the push
      finishes, so **keep the push process alive until the Evaluate exists**. Until `leap
      run list -t Evaluate` shows the new run, don't let the session end: keep checking
-     (`sleep` between checks), or — only if your environment re-invokes you when a
+     (the polling loop in step 7), or — only if your environment re-invokes you when a
      background job finishes — wait for that notification.
 
    `--yes` acknowledges pre-push warnings instead of waiting at a prompt. If `push.log`
@@ -587,10 +623,16 @@ at least as well, so don't go below it.
    **commit** the report, the log and `static.json`. A long push or evaluation, or a
    session that ends, must never leave the work without a committed report.
 
-   **Wait in the foreground.** Poll with one foreground command at a time (`sleep 120`, then
-   `leap run info <push-job-id>` as its own command), not a background timer followed by
-   ending your turn: an unattended session that ends its turn is over, and whatever it was
-   waiting for is lost. Then:
+   **Wait in the foreground, with a polling loop** — not a bare `sleep` (some assistants block
+   a long `sleep`, and foreground commands are cut off after a few minutes) and not a
+   background timer followed by ending your turn (an unattended session that ends its turn is
+   over, and whatever it was waiting for is lost). One check per call, a few minutes at most:
+   ```
+   for i in $(seq 1 18); do leap run info <push-job-id> > run.txt 2>&1; grep -qE "FINISHED|FAILED|STOPPED" run.txt && break; sleep 10; done; cat run.txt
+   ```
+   and repeat the call until the status changes (if your assistant offers a wait-until tool,
+   such as Monitor, use it with the same check). Like the watcher in step 8, this runs `leap`
+   inside a larger command: under Codex, start it escalated. Then:
 8. Find the Evaluate run (`leap run list -t Evaluate`) and watch **that** run with a
    token-free background loop until it is terminal:
    ```
@@ -605,7 +647,8 @@ at least as well, so don't go below it.
    between the push and the evaluate trigger): with the cap re-applied, re-push over the
    same version, `leap push -m <model> -o <version> -b <batch> -u metric --eval --yes`, then
    watch the new run. (On an overwrite the CLI asks what changed; `-u metric` answers
-   "full re-evaluation" without a prompt.)
+   "full re-evaluation" without a prompt.) Run it **without `--no-wait`: the CLI refuses it
+   together with `-o`**; keep the push process alive until the Evaluate exists.
 9. **The server rejects the Evaluate at creation** — the Push is FINISHED but the Evaluate
    is FAILED immediately with empty logs, or the CLI prints a 4xx (e.g. `400 Bad Request`):
    retry **once** with the overwrite command above. If it is rejected again, **stop**. The
@@ -613,6 +656,16 @@ at least as well, so don't go below it.
    can't fix: record the exact error, the run ids and what you tried as a Recommended
    Tensorleap action, and finish the report as not server-validated. Don't guess at batch
    sizes or flags.
+   **A server step that runs no integration code fails** — the dependency build, the model
+   conversion ("Convert to TensorLeap Format"), an out-of-memory kill there, Elasticsearch, an
+   evaluation stuck in Data Loader Preparation: confirm it is not your change by pushing the
+   **original** branch (the code before this skill, same model, same cap) as a new version.
+   If it fails the same way, **stop**: it is a server or environment problem. Record the step,
+   the exact error and the evidence (both run ids) as a Recommended Tensorleap action, point
+   the user to the `tensorleap-troubleshoot` skill, and finish the report as not
+   server-validated. Don't try to fix the platform. If only the optimized code fails, it is
+   yours: fix it as in step 10. (A dependency build that fails on a package your
+   `requirements.txt` names, such as a GPU-only wheel, is the integration's to fix.)
 10. Outcome: **FINISHED** → update `server_validation` in `report.json` (status, duration,
     `"notes": "smoke subset: <n> samples per state"`), re-run `tl_perf report`, and commit
     the update. Read `leap run logs <run-id>` for out-of-memory kills or restarted workers
