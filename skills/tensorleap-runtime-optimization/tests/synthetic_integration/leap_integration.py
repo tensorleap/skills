@@ -15,6 +15,7 @@ Driven entirely by environment variables so each test can plant a runtime pathol
   SYNTH_ALTER        "1": change one metadata value (a behavior change, for compare tests)
   SYNTH_CACHE        "1": the lossless fix — decode through a small shared lru_cache
   SYNTH_BAD_BATCH    "1": the metric returns one value per batch (breaks at batch > 1)
+  SYNTH_CALL_LOG     file: the metric and the loss append "<name> <dtype> <batch>" per call
 Memory pathologies (user-code memory pass):
   SYNTH_MEM_UNUSED     MB: a float64 global built at import, never used (values exact in float32)
   SYNTH_MEM_DUP        MB: preprocess keeps two identical float64 copies in module globals
@@ -208,8 +209,16 @@ def _post(row):
     return _postprocess(np.ascontiguousarray(row, dtype=np.float32).tobytes())
 
 
+def _log_call(name, arr):
+    log = os.environ.get("SYNTH_CALL_LOG")
+    if log:
+        with open(log, "a") as fh:
+            fh.write("%s %s %d\n" % (name, np.asarray(arr).dtype, len(arr)))
+
+
 @tensorleap_custom_metric("confidence")
 def confidence(prediction):
+    _log_call("confidence", prediction)
     values = np.array([_post(row) for row in prediction], dtype=np.float32)
     if os.environ.get("SYNTH_BAD_BATCH") == "1":
         return values[:1]          # a metric that only handles batch size 1
@@ -218,6 +227,7 @@ def confidence(prediction):
 
 @tensorleap_custom_loss("mse")
 def mse(prediction, ground_truth):
+    _log_call("mse", prediction)
     return ((prediction - ground_truth) ** 2).mean(axis=1)
 
 

@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-runtime-optimization -->
-<!-- Tensorleap skill 'tensorleap-runtime-optimization' v0.1.10, generated from skills/tensorleap-runtime-optimization/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-runtime-optimization' v0.1.11, generated from skills/tensorleap-runtime-optimization/skill.md; do not edit here. -->
 # Optimizing a Tensorleap integration's runtime
 
 You take an existing, working Tensorleap integration (`leap_integration.py` + `leap.yaml`
@@ -46,6 +46,21 @@ And the cost model: **every component is scored by its mean cost per sample rela
 the model's mean inference time per sample.** Work that costs many times the inference is
 what limits runtime; work far below it is noise, however ugly the code.
 
+**The runtime gate judges the integration's own code only** — start-up (import +
+preprocess), encoders, metadata, element instances, metrics, losses and visualizers. The
+model still runs once per profile, to produce the outputs the equivalence check compares, but
+its time is left out of the gate and of the expected runtime `compare` accepts on. On the
+platform the model runs in the evaluation pod (usually on a GPU) and the dataset code in the
+generic pods; tuning on a laptop CPU for a GPU server, only the code's time carries over. The
+model's time is reported apart, next to the Phase 5 options that could change it.
+
+**Metrics and losses are measured as the platform runs them:** their float inputs downcast to
+float16 the way the engine stores them (code-loader's float16 simulation, 1.0.202 or later;
+`profile` says when the installed code-loader lacks it, and then the snapshot and timings are
+float32 ones), and every loss called one sample at a time, as the evaluation calls it. So
+`profile` never hands a loss a batch: a loss that is wrong on a batch shows only in `fit`'s
+batch check (Phase 1).
+
 For memory, the unit is the **user-code footprint of one worker process**: what the
 integration's own code holds — imported libraries, module globals, the preprocess result,
 caches, per-call temporaries — measured by `profile` with the model **not** loaded (the
@@ -58,7 +73,8 @@ out-of-memory failures.
 - **Evidence before change.** Nothing gets changed because it *looks* slow. A change needs
   a measured signal (`tl_perf profile` / `score`) and, ideally, a matching static tell.
 - **Lossless first.** A change is kept only if `tl_perf compare` shows the outputs are
-  **equivalent** and either runtime is **lower** with no memory regression (runtime loop),
+  **equivalent** and either the integration code's runtime is **lower** with no memory
+  regression (runtime loop),
   or the footprint is **lower** with runtime within the allowed tolerance (memory loop).
   Changes that alter outputs are a separate, consent-gated step (Phase 5).
 - **Memory first: memory wins conflicts with runtime.** This is the default (`--priority
@@ -123,8 +139,8 @@ poetry run python .tensorleap/scripts/tl_perf.py <subcommand> [options]
 | `floor` | the model alone: warm-up, P50/P90/P95/P99 per batch size, recommended batch size (throughput knee) → **the scoring unit** | `floor.json` |
 | `fit` | per-sample tensor size, rows per state, **measured** model memory per batch size, recommended batch size, and whether every metric/loss accepts a batch | `fit.json` |
 | `profile` | every wired component, run the way Tensorleap runs it (fresh processes per pass: generation, sorted-order what-if, visualizers, diagnostics, output snapshot, **user-code memory**), including the element-instance encoders when the integration registers them; the first run becomes the equivalence **baseline** | `runs/NNN/profile.json`, `runs/NNN/memory.json`, `profile.json`, `baseline/` |
-| `score` | ranks candidates: expected seconds removable × confidence, with evidence; always triages memory (GREEN / AMBER / RED) and ranks **memory candidates** (`--objective memory` lists them first) | `score.json` |
-| `compare` | latest run: output equivalence vs the **baseline**; gain and memory vs the **last accepted run** (exit 0 makes it the new reference). `--objective memory` judges a memory fix: footprint drop, runtime within the triage tolerance | `runs/NNN/compare.json` |
+| `score` | ranks candidates of the **last accepted run** (else the baseline; never a rejected run): expected seconds removable × confidence, with evidence and each one's share of the integration-code time; always triages memory (GREEN / AMBER / RED) and ranks **memory candidates** (`--objective memory` lists them first) | `score.json` |
+| `compare` | latest run: output equivalence vs the **baseline** (or the last output-changing correctness fix); gain in **integration-code time** and memory vs the **last accepted run** (exit 0 makes it the new reference). `--objective memory` judges a memory fix: footprint drop, code time within the triage tolerance. `--correctness-fix "<reason>"` keeps a bug fix whatever the verdict (see Phase 4) | `runs/NNN/compare.json`, `correctness.json` |
 | `report` | renders your `report.json` into `report.md` and the published `report.html` (one self-contained page): Part 1 offline, Part 2 online (only after an approved diagnostics run) | `report.md`, `report.html` |
 | `online collect` / `analyze` | Phase 6B only: follow the diagnostics run and keep its logs; stable-window statistics, bottleneck, offline-vs-online | `online/` |
 
@@ -139,8 +155,8 @@ poetry run python .tensorleap/scripts/tl_perf.py <subcommand> [options]
 | 5 | `fit`: predicted not to fit even at the smallest batch | report it as a blocker with the numbers; look for memory candidates first |
 | 6 | the model can't be loaded standalone | check `@tensorleap_load_model` loads a local `.onnx`/`.h5`; fix, re-run |
 | 7 | a profiling pass failed | read `runs/NNN/worker-*.log`; usually a component raising on some sample — fix the integration bug (it would fail on the platform too), re-run |
-| 8 | `compare`: outputs **not equivalent** | revert the change (see Phase 4) |
-| 9 | `compare`: equivalent but **no meaningful gain** over the last accepted run (runtime < 5%; memory objective: footprint drop < max(5%, 64 MB)) | revert, unless the change is a prerequisite for the next one |
+| 8 | `compare`: outputs **not equivalent** | revert the change (see Phase 4) — unless it is a correctness fix whose new outputs are the right ones: `--correctness-fix`. If the only mismatches are a few samples of a handler listed under "reads a nondeterministic input", it may be noise: re-run `profile` and `compare` once before reverting |
+| 9 | `compare`: equivalent but **no meaningful gain** over the last accepted run (integration-code time < 5%; memory objective: footprint drop < max(5%, 64 MB)) | revert, unless the change is a prerequisite for the next one, or a correctness fix (`--correctness-fix`) |
 | 10 | `compare` (runtime objective): the user-code footprint grew (> 10%, or > 5% when memory is AMBER/RED) | revert, or shrink the cache and re-measure |
 | 11 | `report`: invalid `report.json` | fix the listed fields, re-run |
 | 12 | `compare --objective memory`: the memory fix costs more runtime than the triage allows | revert, or find a cheaper way to save the same memory |
@@ -152,6 +168,7 @@ Memory options: `profile --memory-samples N` (samples per state in the memory pa
 `--no-memory`, `--no-import-costs`; `score --memory-symptom none|high|oom`, `--memory-gb`,
 `--red-share` / `--amber-share` / `--amber-holder-gb` (triage thresholds); `compare
 --objective memory`, `--min-memory-gain`, `--runtime-tolerance`, `--max-mem-increase`.
+`compare --no-accept` only reports: to accept the same run, re-run `compare` without it.
 
 ## Phase 0 — Preflight and setup
 
@@ -315,6 +332,11 @@ equivalence check only covers branches the sampled data executes.
      that stage starts), so judge it as memory, never claim it as a runtime gain.
    - names imported but never referenced, in files whose package *is* used elsewhere, are
      cosmetic: tidy them only alongside a real fix.
+   The memory and seconds it shows for an import are what the change would **really free**:
+   measured on top of the packages the integration's code runs anyway, so a dependency other
+   code keeps loaded (torch under torchvision) is not counted. Packages that load each other
+   (a library that imports pandas and matplotlib) save nothing one at a time: `score` lists
+   them as **one** candidate (`a + b + c`) — change them together, in one measurement.
    A package below `M1`'s size (fewer than 20 modules) is not worth a change. If
    `--no-import-costs` was used, re-profile without it before acting on an import. An
    import kept for what it does at import time (a plugin or registry it fills, a backend it
@@ -336,7 +358,8 @@ kept at a runtime cost, a runtime fix rejected because it grew memory — for th
 
 ```
 1. PICK     the highest-priority candidate that is worth it — catalogued or not: ratio to
-            inference >= 1, or >= 10% of expected runtime. Skip ones marked (minor).
+            inference >= 1, or >= 10% of the integration-code time (`share_of_code` in
+            score.json). Skip ones marked (minor).
             Startup (import + preprocess, paid by every worker) counts once in the
             expected total — `score` and `compare` both include it — so a preprocess fix
             is judged like any other; it earns exit 0 when startup is a real share. An
@@ -358,6 +381,20 @@ kept at a runtime cost, a runtime fix rejected because it grew memory — for th
                        fields in compare.json, understand why, try another fix
             exit 9  -> revert; the change didn't matter
             exit 10 -> revert, or bound the cache and re-measure
+            A CORRECTNESS FIX (a component that fails or is wrong on the platform: a
+            float16 NaN, a loss wrong on a batch) is kept for what it fixes, not for a gain:
+            `tl_perf compare --correctness-fix "<what was wrong, and the evidence>"`
+            accepts it whatever the verdict, saves it like any accepted fix (`restore`
+            keeps it), and records it in correctness.json. If its outputs changed, name
+            the outputs it is meant to change: `--fields <handler>[,<handler>]`; any other
+            changed output refuses it. The report lists it for a person to check, and
+            later changes are compared with its outputs. It refuses a run whose outputs
+            changed AND that got faster or smaller (fixed limits: code time 15%, memory
+            10%): land the fix alone, then measure the speed change on its own. It also
+            refuses a fix whose memory grew (exit 10) or that got slower under the memory
+            objective (exit 12) unless you add `--accept-regression` and name that cost in
+            the reason, and a run whose float16 setting or profile format differs from the
+            baseline's. Never use it to keep a speed or memory change.
 
 STOP when no candidate is worth it, or every worth-it candidate had 3 attempts without a
 kept fix. After every kept fix the ranking changes — the next limit is often something
@@ -395,7 +432,8 @@ Rules of the loop:
 5. DECIDE   exit 0  -> keep: commit ("mem(<component>): <change> — X -> Y GB per worker,
                        outputs equivalent, runtime +Z%"), log it, `tl_perf score`, go to 1
             exit 8  -> revert; the change altered outputs
-            exit 9  -> revert; the memory saving was too small to count
+            exit 9  -> revert; the memory saving was too small to count (the 64 MB floor
+                       stands: a saving near it is within run-to-run noise)
             exit 12 -> revert; it cost more runtime than the triage allows — look for a
                        cheaper way to save the same memory
 
@@ -428,14 +466,16 @@ Rules of the memory loop:
 ## Phase 5 — Behavior-changing options (consent required)
 
 Only if, after Phase 4, **one component still dominates** (roughly: more than half of the
-expected runtime, or many times the inference cost) **and** no lossless fix is left for it
+integration-code time, or many times the inference cost) **and** no lossless fix is left for it
 — or the memory triage is still RED/AMBER and the remaining memory holders can only shrink
 by changing values (narrower dtypes that round, lower-resolution stored data, dropping
 columns that feed an output).
 Follow `.tensorleap/reference/perf-lossy-options.md`: present each option with what changes, the
 expected gain from the profile, and the cost; ask once; apply only what the user accepts,
 one commit each; `tl_perf compare` must show **only** the declared fields changed. If the
-user declines everything, that is a valid outcome — record it.
+user declines everything, that is a valid outcome — record it. The model's own inference
+time is shown with these options (`tl_perf report` adds it): lossless fixes never change it,
+so options that would (batch size, precision, export, hardware) belong here.
 
 ## Phase 6 — Server validation
 
@@ -701,7 +741,10 @@ Evaluate's outcome; if there was no server validation, write it now. Tag every e
 describes it), a short `title`, and its `memory` effect when measured. Fill `memory`
 (status and reasons from `score`, the largest remaining holder), `tradeoffs` (every
 memory/runtime conflict you logged in Phase 4) and the `owner` of the remaining bottleneck;
-`tl_perf report` adds the footprint and time breakdowns before → after from the profiles.
+`tl_perf report` adds the footprint and time breakdowns before → after from the profiles
+("after" is the last accepted run, never a rejected one), the model's inference time next to
+the Phase 5 options, and every correctness fix that changed outputs, for the reader to check;
+tag those `kind: "correctness"` in `optimizations` too.
 Read `report.md` once as the reader would, fix what is unclear, and commit it with the log
 and `static.json`.
 
@@ -727,7 +770,14 @@ GREEN) — and stops.
   (`compare --rtol/--atol`) is allowed only with a stated reason (e.g. a reordered float
   sum) and goes into the report.
 - **Nondeterministic outputs** (differ between two runs of unchanged code) are checked by
-  distribution; report them — seeding them is a behavior change for the user to decide.
+  distribution; report them — seeding them is a behavior change for the user to decide. A
+  metric, loss or visualizer that reads a nondeterministic input, ground truth or prediction
+  is also compared sample by sample (compare lists it under "reads a nondeterministic
+  input"): each value within 3x the larger of that sample's difference between the two
+  baseline runs and the field's typical difference (its 90th percentile); a few samples
+  more (twice the baseline's outliers, plus 3) may go beyond that, within 3x the field's
+  largest baseline difference. After an output-changing correctness fix, compare measures
+  the fixed run's own noise the same way.
 - **Only exercised code is verified.** Branches the snapshot samples never execute are not
   covered — list them under `coverage_caveats`.
 - **Never trust a claim of equivalence** — a commit message, a comment, "it should be the
@@ -735,8 +785,9 @@ GREEN) — and stops.
 
 ## Never
 
-- Never keep a change that `compare` did not accept (exit 0), or apply a behavior-changing
-  option without an explicit yes.
+- Never keep a change that `compare` did not accept (exit 0, or a correctness fix accepted
+  with `--correctness-fix` and its reason), or apply a behavior-changing option without an
+  explicit yes.
 - Never measure runtime with `@tensorleap_integration_test` or a hand-rolled loop — only
   `tl_perf` models how Tensorleap runs the components.
 - Never make a visualizer depend on a cache filled elsewhere, and never assume a cache

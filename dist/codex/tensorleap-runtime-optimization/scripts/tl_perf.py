@@ -64,6 +64,8 @@ EXIT_RUNTIME_REGRESSION = 12
 EXIT_BATCH_UNSUPPORTED = 13
 
 DEFAULT_OUT = os.path.join("tensorleap", "runtime-optimization")
+# 2: float16 metric/loss inputs, losses one sample at a time (profiles without "format" are 1)
+PROFILE_FORMAT = 2
 DEFAULT_BATCH_SIZES = "1,2,4,8,16,32,64"
 
 # Measurement stability: keep code-loader's usage analytics off the timed path.
@@ -1150,7 +1152,10 @@ def mapping_info():
         ntype = _node_type(conn.node)
         if ntype.startswith("Input") and not conn.node_inputs:
             suffix = ntype[len("Input"):]
-            model_inputs[int(suffix) if suffix.isdigit() else 0] = conn.node.name
+            # code-loader tags a model-fed input Input0, Input1, ...; a plain "Input" is an
+            # encoder the model is not fed (a metric or visualizer reads it): not a model input.
+            if suffix.isdigit():
+                model_inputs[int(suffix)] = conn.node.name
         elif ntype in kinds:
             args = {arg: (_node_type(nm), nm.name) for arg, nm in (conn.node_inputs or {}).items()}
             handlers.append((kinds[ntype], conn.node.name, args))
@@ -1541,6 +1546,7 @@ class Snapshot:
         self.samples = []
         self.arrays = {}
         self.meta = {}
+        self.reads = None
 
     def add_sample(self, key):
         self.samples.append(key)
@@ -1560,7 +1566,31 @@ class Snapshot:
         os.makedirs(directory, exist_ok=True)
         np.savez_compressed(os.path.join(directory, "snapshot.npz"), **self.arrays)
         write_json(os.path.join(directory, "snapshot.json"),
-                   {"samples": self.samples, "meta": self.meta})
+                   {"samples": self.samples, "meta": self.meta, "reads": self.reads})
+
+
+def snapshot_source(ntype, source):
+    """The snapshot field prefix ('input|image', 'gt|mask', 'prediction|0') of a handler argument."""
+    if ntype.startswith("Input"):
+        return ("input|%s" % source).replace("/", "_")
+    if ntype == "GroundTruth":
+        return ("gt|%s" % source).replace("/", "_")
+    suffix = ntype[len("Prediction"):] if ntype.startswith("Prediction") else ""
+    return "prediction|%s" % suffix if suffix.isdigit() else None
+
+
+def snapshot_reads(handlers, feed):
+    """{"handlers": {"metric|name": [source prefixes]}, "model_feed": [input prefixes]}."""
+    out = {}
+    for kind, name, args in handlers:
+        out[("%s|%s" % (kind, name)).replace("/", "_")] = sorted(
+            {snapshot_source(t, src) for t, src in args.values()} - {None})
+    return {"handlers": out, "model_feed": [("input|%s" % f).replace("/", "_") for f in feed or []]}
+
+
+def load_snapshot_reads(directory):
+    """What each handler of a snapshot reads (None for snapshots taken before it was recorded)."""
+    return (_read_json(os.path.join(directory, "snapshot.json")) or {}).get("reads")
 
 
 def load_snapshot(directory):
@@ -1649,8 +1679,68 @@ def determinism(run1, run2):
     for field, samples in nondet.items():
         fields[field] = {"samples": samples,
                          "run1": field_stats(run1, field, set(samples)),
-                         "run2": field_stats(run2, field, set(samples))}
+                         "run2": field_stats(run2, field, set(samples)),
+                         "diffs": _abs_diffs(run1, run2, field, samples)}
+        diffs = fields[field]["diffs"]
+        fields[field]["max_abs_diff"] = None if diffs is None else max(diffs + [0.0])
     return fields
+
+
+def _abs_diffs(run1, run2, field, samples):
+    """Each sample's largest element-wise difference between two runs (None if not numeric)."""
+    import numpy as np
+    out = []
+    for s in samples:
+        a, b = run1.get((field, s)), run2.get((field, s))
+        try:
+            a = np.asarray(a, dtype=np.float64)
+            b = np.asarray(b, dtype=np.float64)
+        except (TypeError, ValueError):
+            return None
+        if a.shape != b.shape or not a.size:
+            return None
+        d = np.abs(a - b)
+        d = d[np.isfinite(d)]
+        out.append(float(d.max()) if d.size else 0.0)
+    return out
+
+
+def recentred(nondet, snap):
+    """The baseline's run-to-run spread, centred on another snapshot (the run an output-changing
+    correctness fix was accepted on): its outputs are the new reference, its noise is the same."""
+    out = {}
+    for field, info in nondet.items():
+        r1 = field_stats(snap, field, set(info["samples"]))
+        o1, o2 = info.get("run1"), info.get("run2")
+        r2 = None if r1 is None or o1 is None or o2 is None else \
+            dict(r1, mean=r1["mean"] + o2["mean"] - o1["mean"], std=max(0.0, r1["std"] + o2["std"] - o1["std"]))
+        out[field] = dict(info, run1=r1, run2=r2)
+    return out
+
+
+def _within_tolerance(a, b, tol):
+    """(ok, detail): numeric values may differ element-wise by `tol` (plus one float16 step when
+    `tol` > 0); anything else must be equal."""
+    import numpy as np
+    try:
+        x = np.asarray(a)
+        y = np.asarray(b)
+    except Exception:
+        return values_equal(a, b)
+    if x.dtype.kind not in "biuf" or y.dtype.kind not in "biuf":
+        return values_equal(a, b)
+    if x.shape != y.shape:
+        return False, "shape %s vs %s" % (x.shape, y.shape)
+    x, y = x.astype(np.float64), y.astype(np.float64)
+    d = np.abs(x - y)
+    # + one float16 step where the value is noisy at all: computed from float16-stored noisy
+    # inputs, it can land one step further than the two baseline runs did
+    allowed = tol + (2.0 ** -10 * np.abs(x) + 1e-6 if tol > 0 else 0.0)
+    bad = ~((d <= allowed) | (np.isnan(x) & np.isnan(y)))
+    if not bad.any():
+        return True, ""
+    return False, "max abs diff %.3g, beyond the baseline's run-to-run difference %.3g" % (
+        float(np.nanmax(d)), tol)
 
 
 def _within_band(cur, r1, r2, stat, rel):
@@ -1663,17 +1753,91 @@ def _within_band(cur, r1, r2, stat, rel):
     return abs(cur[stat] - r1[stat]) <= band
 
 
-def compare_snapshots(base, cur, nondet, rtol, atol):
+def compare_snapshots(base, cur, nondet, rtol, atol, reads=None):
+    """Every value of `cur` against `base`, bit for bit, except:
+    - a nondeterministic field (it differs between two runs of unchanged code): its mean and
+      std must stay within the baseline's band (the distribution check);
+    - a metric, loss or visualizer that reads a nondeterministic input, ground truth or
+      prediction (a prediction counts when a nondeterministic input feeds the model): also
+      compared sample by sample. Each sample may differ by 3x the larger of its own
+      difference between the two baseline runs and the field's typical difference (the 90th
+      percentile over its samples), plus one float16 step when that is not 0. Beyond that,
+      2x the number of baseline outliers (samples above the typical difference) + 3 samples
+      may still differ, each within 3x the field's largest baseline difference (where the
+      baseline runs agreed everywhere: by at most one float16 step). Non-numeric: exact.
+    `reads` (from the snapshot) says which handler reads what; without it every metric, loss
+    and visualizer counts as reading every noisy field. A determinism record from an older
+    tl_perf (no per-sample differences) keeps the distribution check alone for its fields."""
+    import numpy as np
     mismatched, distribution, missing, checked = {}, {}, [], 0
+    noisy = {}          # source prefix -> samples where it differed between the baseline runs
+    for f, info in nondet.items():
+        if f.split("|")[0] in ("input", "gt", "prediction"):
+            noisy.setdefault("|".join(f.split("|")[:2]), set()).update(info["samples"])
+    feed_noise = set()
+    for src in (reads or {}).get("model_feed") or []:
+        feed_noise |= noisy.get(src, set())
+    all_noise = set().union(*noisy.values()) if noisy else set()
+
+    def handler_samples(prefix):
+        """Samples on which a metric/loss/visualizer reads a noisy value."""
+        srcs = ((reads or {}).get("handlers") or {}).get(prefix)
+        if srcs is None:
+            return all_noise
+        out = set()
+        for src in srcs:
+            out |= noisy.get(src, set())
+            if src.startswith("prediction|"):
+                out |= feed_noise
+        return out
+
+    downstream = {}     # handler prefix -> samples compared with a per-sample tolerance
+    for field in {f for (f, _s) in base}:
+        if field.split("|")[0] in ("metric", "loss", "visualizer"):
+            prefix = "|".join(field.split("|")[:2])
+            if prefix not in downstream:
+                downstream[prefix] = handler_samples(prefix)
+    def recorded(info):          # older records have no per-sample differences
+        return info.get("diffs") is not None and info.get("max_abs_diff") is not None
+    own = {}            # field -> {sample: its difference between the baseline runs}
+    for f, info in nondet.items():
+        if recorded(info):
+            own[f] = dict(zip(info["samples"], info["diffs"]))
+    fed_noise = {}      # field -> {"samples", "beyond_own", "allowed_beyond", "field_max"}
     for key, bv in base.items():
         field, sample = key
         if key not in cur:
             missing.append("%s @ %s" % key)
             continue
-        if field in nondet and sample in set(nondet[field]["samples"]):
+        prefix = "|".join(field.split("|")[:2])
+        legacy = field in nondet and not recorded(nondet[field])
+        if sample in downstream.get(prefix, ()) and not legacy:
+            if field not in fed_noise:
+                # the field's typical noise: the 90th percentile of its per-sample baseline
+                # differences, robust to a few large flips (a match that flipped, a box that
+                # crossed the threshold); those few are the allowance beyond it
+                d = sorted(own.get(field, {}).get(x, 0.0) for x in downstream[prefix])
+                typical = float(np.quantile(d, 0.9)) if d else 0.0
+                outliers = sum(1 for v in d if v > typical)
+                fed_noise[field] = {"samples": 0, "beyond_own": 0, "typical": typical,
+                                    "allowed_beyond": 2 * outliers + 3,
+                                    "field_max": (nondet.get(field) or {}).get("max_abs_diff") or 0.0}
+            info = fed_noise[field]
+            info["samples"] += 1
+            sample_tol = 3.0 * max(own.get(field, {}).get(sample, 0.0), info["typical"])
+            ok, detail = _within_tolerance(bv, cur[key], max(sample_tol, atol))
+            if not ok:
+                wide, _ = _within_tolerance(bv, cur[key], max(3.0 * info["field_max"], 1e-30))
+                if wide:
+                    info["beyond_own"] += 1
+                    ok = info["beyond_own"] <= info["allowed_beyond"]
+                    detail = "%d samples beyond their own baseline difference (the baseline had %d)" % (
+                        info["beyond_own"], info["allowed_beyond"]) if not ok else ""
+        elif field in nondet and sample in set(nondet[field]["samples"]):
             continue
+        else:
+            ok, detail = values_equal(bv, cur[key], rtol, atol)
         checked += 1
-        ok, detail = values_equal(bv, cur[key], rtol, atol)
         if not ok:
             mismatched.setdefault(field, []).append({"sample": sample, "detail": detail})
     for field, info in nondet.items():
@@ -1685,8 +1849,8 @@ def compare_snapshots(base, cur, nondet, rtol, atol):
     equivalent = not mismatched and not missing and all(d["ok"] for d in distribution.values())
     return {"equivalent": equivalent, "checked_values": checked,
             "mismatched_fields": {f: {"samples": len(v), "examples": v[:3]} for f, v in mismatched.items()},
-            "nondeterministic_fields": distribution, "missing": missing[:20],
-            "new_fields": extra[:20]}
+            "nondeterministic_fields": distribution, "fed_a_noisy_input": fed_noise,
+            "missing": missing[:20], "new_fields": extra[:20]}
 
 
 # --------------------------------------------------------------------------- #
@@ -1716,10 +1880,48 @@ def _metric_caller(loader, kind, name):
     return loader.run_metric
 
 
+def engine_downcast():
+    """code-loader's simulation of the platform's float16 storage, or None when the installed
+    code-loader has none (it arrived in 1.0.202). On the platform the engine stores every float
+    tensor that fits float16 as float16 before the metrics and losses read it back, so they run
+    on float16 there; the simulation hands them the same dtype locally.
+    TL_DISABLE_ENGINE_FLOAT16_SIMULATION=1 turns it off (code-loader honors it)."""
+    try:
+        from code_loader.utils import simulate_engine_float16_downcast
+    except ImportError:
+        return None
+    return simulate_engine_float16_downcast
+
+
+def float16_simulation_info():
+    """{"active": bool, "reason": str}: whether metrics and losses ran on the platform's float16."""
+    if engine_downcast() is None:
+        return {"active": False, "reason": "the installed code-loader has no float16 simulation "
+                                           "(code-loader 1.0.202 or later has it): metrics and losses "
+                                           "ran on float32, but the platform runs them on float16"}
+    if os.environ.get("TL_DISABLE_ENGINE_FLOAT16_SIMULATION", "").lower() in ("1", "true", "yes"):
+        return {"active": False, "reason": "TL_DISABLE_ENGINE_FLOAT16_SIMULATION is set: metrics and "
+                                           "losses ran on float32, but the platform runs them on float16"}
+    return {"active": True, "reason": "metrics and losses ran on float16 inputs, as on the platform"}
+
+
+def _row_slice(value, j):
+    """Row j of a batched argument, keeping the batch axis (a batch of 1)."""
+    if isinstance(value, (list, tuple)):
+        return type(value)(_row_slice(v, j) for v in value)
+    return value[j:j + 1]
+
+
 def _run_scored_handlers(integ, handlers, state, rows, inputs, gts, preds, recorder, unsupported,
                          on_output=None):
+    """Metrics and losses on one batch, the way the platform's evaluation calls them: their
+    float tensors downcast to float16 per batch (when code-loader can simulate it), each metric on the
+    whole batch, each loss one sample at a time (the engine's CustomLoss.call_by_sample).
+    on_output(kind, name, out, row): row is None for a batch output, else the row of a
+    one-sample call."""
     import numpy as np
     row_ids = np.array([r[0] for r in rows])
+    downcast = engine_downcast() or (lambda v: v)
     for kind, name, args in handlers:
         if kind not in ("metric", "loss"):
             continue
@@ -1732,10 +1934,18 @@ def _run_scored_handlers(integ, handlers, state, rows, inputs, gts, preds, recor
         call = _metric_caller(integ.loader, kind, name)
         if recorder is not None:
             recorder.set(kind, row_key(state, rows[0][0]), rows=len(rows))
-        with working_dir(integ.root), captured_stdout():
-            out = call(name, row_ids, integ.states[state], tensors)
-        if on_output is not None:
-            on_output(kind, name, out)
+        # the engine stores the batch's tensors (cast as a whole), then hands each loss one row
+        tensors = {a: downcast(v) for a, v in tensors.items()}
+        if kind == "loss":
+            calls = [(j, row_ids[j:j + 1], {a: _row_slice(v, j) for a, v in tensors.items()})
+                     for j in range(len(rows))]
+        else:
+            calls = [(None, row_ids, tensors)]
+        for row, ids, call_args in calls:
+            with working_dir(integ.root), captured_stdout():
+                out = call(name, ids, integ.states[state], call_args)
+            if on_output is not None:
+                on_output(kind, name, out, row)
 
 
 def _metrics_child_main(conn, plan):
@@ -2054,7 +2264,10 @@ def worker_snapshot(plan, result):
                 for k, inst in enumerate(found or []):
                     snap.put("false_positive", str(k), i, instance_record(inst))
 
-        def keep(kind, name, out, idx=idx):
+        def keep(kind, name, out, row=None, idx=idx):
+            if row is not None:                  # a loss, called on one sample
+                snap.put(kind, name, idx[row], split_batch(out, 0))
+                return
             for j, i in enumerate(idx):
                 snap.put(kind, name, i, split_batch(out, j))
 
@@ -2071,6 +2284,7 @@ def worker_snapshot(plan, result):
                 with working_dir(integ.root), captured_stdout():
                     out = integ.loader.run_visualizer(name, np.array([r[0]]), integ.states[state], tensors)
                 snap.put("visualizer", name, i, out)
+    snap.reads = snapshot_reads(handlers, feed)
     snap.save(plan["snapshot_dir"])
     result["samples"] = len(snap.samples)
     result["unsupported"] = unsupported
@@ -2221,10 +2435,22 @@ def _container_lengths(root):
     return out
 
 
+def _cached_methods(space):
+    """(attribute path, cache wrapper) of the lru_cache-decorated methods of the classes a
+    namespace defines: their cache sits in the class, which the namespace walk does not enter."""
+    out = []
+    for k, cls in list(space.items()):
+        if isinstance(cls, type) and cls.__module__ == space.get("__name__"):
+            for a, v in list(vars(cls).items()):
+                if callable(getattr(v, "cache_info", None)) and callable(getattr(v, "cache_clear", None)):
+                    out.append(("%s.%s" % (k, a), v))
+    return out
+
+
 def _lru_caches(root):
     out = {}
     for mname, space in user_namespaces(root):
-        for k, v in list(space.items()):
+        for k, v in list(space.items()) + _cached_methods(space):
             info = getattr(v, "cache_info", None)
             fn = getattr(v, "__wrapped__", None)
             code = getattr(fn, "__code__", None)
@@ -2270,6 +2496,8 @@ class Census:
         if oid in self.seen or depth > 8:
             return 0
         self.seen.add(oid)
+        if callable(getattr(obj, "cache_info", None)) and callable(getattr(obj, "cache_clear", None)):
+            return self._lru_cache(obj, path, depth)
         if isinstance(obj, (types.ModuleType, types.FunctionType, types.BuiltinFunctionType,
                             types.MethodType, type)):
             return 0
@@ -2289,6 +2517,20 @@ class Census:
         d = getattr(obj, "__dict__", None)
         if isinstance(d, dict):
             n += self.size(d, path, depth + 1)
+        return n
+
+    def _lru_cache(self, fn, path, depth):
+        """What a functools.lru_cache holds: its keys and results are reachable only through the
+        garbage collector's view of the wrapper (it lists them as referents)."""
+        import gc
+        import types
+        n = sys.getsizeof(fn)
+        own = getattr(fn, "__dict__", None)
+        for ref in gc.get_referents(fn):
+            # skip the wrapper's own attributes; walk the cache (a dict when unbounded)
+            if ref is own or isinstance(ref, (type, types.FunctionType)):
+                continue
+            n += self.size(ref, "%s<lru_cache>" % path, depth + 1)
         return n
 
     def _ndarray(self, a, path, np):
@@ -2677,6 +2919,11 @@ def worker_memory(plan, result):
             b = census.size(v, path)
             if b >= 2 ** 20:
                 holders.append({"path": path, "bytes": b})
+        for k, v in _cached_methods(space):
+            path = "%s.%s" % (mname, k)
+            b = census.size(v, path)
+            if b >= 2 ** 20:
+                holders.append({"path": path, "bytes": b})
     holders.sort(key=lambda h: -h["bytes"])
 
     findings = list(census.findings)
@@ -2804,21 +3051,87 @@ def _delta(d, a, b):
     return d[a] - d[b] if d.get(a) is not None and d.get(b) is not None else None
 
 
-def import_costs(python, packages, limit=6):
-    """RSS (MB) and wall time (s) of importing each package alone, in a fresh interpreter."""
-    code = ("import resource,sys,time\n"
-            "m=lambda: resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/(2**20 if sys.platform=='darwin' else 2**10)\n"
-            "a=m();t=time.perf_counter()\nimport %s\nprint(m()-a, time.perf_counter()-t)\n")
-    out = {}
-    for p in packages[:limit]:
-        try:
-            v = subprocess.check_output([python, "-c", code % p], stderr=subprocess.DEVNULL,
-                                        universal_newlines=True, timeout=120)
-            mb, sec = v.strip().splitlines()[-1].split()
-            out[p] = {"mb": round(float(mb), 1), "seconds": round(float(sec), 2)}
-        except (OSError, subprocess.SubprocessError, ValueError, IndexError):
-            out[p] = {"mb": None, "seconds": None}
-    return out
+_IMPORT_PROBE = """import json, os, subprocess, sys, time
+def m():   # current RSS in MB (not the peak: an import's temporaries are freed again)
+    try:
+        import psutil
+        return psutil.Process().memory_info().rss / 2 ** 20
+    except ImportError:
+        pass
+    try:
+        with open("/proc/self/statm") as fh:
+            return int(fh.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 2 ** 20
+    except (OSError, ValueError):
+        return int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(os.getpid())])) / 1024
+m()
+for k in %r:
+    try:
+        __import__(k)
+    except Exception:
+        pass
+tops = lambda: {n.split(".")[0] for n in sys.modules}
+before, a, t = tops(), m(), time.perf_counter()
+for p in %r:
+    __import__(p)
+print(json.dumps([m() - a, time.perf_counter() - t, sorted(tops() - before)]))
+"""
+
+
+def _import_probe(python, packages, keep):
+    """(MB, seconds, top-level packages newly loaded) of importing `packages` in a fresh
+    interpreter that has already imported `keep`: the memory that would really be freed."""
+    try:
+        v = subprocess.check_output([python, "-c", _IMPORT_PROBE % (list(keep), list(packages))],
+                                    stderr=subprocess.DEVNULL, universal_newlines=True, timeout=180)
+        mb, sec, loads = json.loads(v.strip().splitlines()[-1])
+        return round(float(mb), 1), round(float(sec), 2), loads
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return None, None, []
+
+
+def import_costs(python, packages, keep=(), limit=6):
+    """What dropping (or deferring) each candidate import would really save, measured in a fresh
+    interpreter that first imports `keep` — the packages the integration's code runs anyway — so
+    a dependency other code keeps loaded (torch under torchvision) is not counted.
+
+    Candidates that load each other (ultralytics loads pandas and matplotlib), or load the same
+    third-party library that nothing kept loads, only pay off when changed together: they are grouped, and each group of two or more is measured as one.
+    Returns {"packages": {name: {"mb", "seconds", "loads"}}, "groups": [{"packages", "mb", "seconds"}]}."""
+    packages = list(packages)[:limit]
+    keep = [k for k in keep if k not in packages]
+    per = {}
+    for p in packages:
+        mb, sec, loads = _import_probe(python, [p], keep)
+        per[p] = {"mb": mb, "seconds": sec, "loads": [x for x in loads if x != p]}
+    parent = {p: p for p in packages}
+
+    def find(p):
+        while parent[p] != p:
+            p = parent[p]
+        return p
+    for p in packages:
+        for q in per[p]["loads"]:
+            if q in parent:
+                parent[find(q)] = find(p)
+    # candidates that load the same third-party library (one nothing kept loads anyway) free it
+    # only together; shared standard-library modules are small and don't count
+    stdlib = set(getattr(sys, "stdlib_module_names", ())) | set(sys.builtin_module_names)
+
+    def third_party(names):
+        return {n for n in names if not n.startswith("_") and n not in stdlib and n not in keep}
+    for i, p in enumerate(packages):
+        for q in packages[i + 1:]:
+            if third_party(per[p]["loads"]) & third_party(per[q]["loads"]):
+                parent[find(q)] = find(p)
+    members = {}
+    for p in packages:
+        members.setdefault(find(p), []).append(p)
+    groups = []
+    for ms in members.values():
+        if len(ms) > 1:
+            mb, sec, _ = _import_probe(python, sorted(ms), keep)
+            groups.append({"packages": sorted(ms), "mb": mb, "seconds": sec})
+    return {"packages": per, "groups": groups, "kept": keep}
 
 
 WORKERS = {"generate": worker_generate, "visualize": worker_visualize, "memory": worker_memory,
@@ -2950,9 +3263,13 @@ def cmd_profile(args):
         um = workers["memory"].get("user_memory")
         heavy = [f["path"] for f in (um or {}).get("findings") or [] if f["class"] == "M1"]
         if um and heavy and not args.no_import_costs:
-            ic = import_costs(sys.executable, heavy)
-            um["import_costs_mb"] = {k: v["mb"] for k, v in ic.items()}
-            um["import_costs_seconds"] = {k: v["seconds"] for k, v in ic.items()}
+            used = set().union(*[set(v) for v in ((um.get("packages") or {}).get("used_by_stage") or {}).values()])
+            ic = import_costs(sys.executable, heavy, keep=sorted(used - set(heavy)))
+            um["import_costs_mb"] = {k: v["mb"] for k, v in ic["packages"].items()}
+            um["import_costs_seconds"] = {k: v["seconds"] for k, v in ic["packages"].items()}
+            um["import_loads"] = {k: v["loads"] for k, v in ic["packages"].items()}
+            um["import_groups"] = ic["groups"]
+            um["import_kept"] = ic["kept"]
         if um:
             write_json(os.path.join(run_dir, "memory.json"), um)
 
@@ -2966,6 +3283,10 @@ def cmd_profile(args):
             shutil.rmtree(baseline_dir)
         if os.path.exists(os.path.join(out, "accepted.json")):
             os.remove(os.path.join(out, "accepted.json"))   # gains restart from the new baseline
+        if os.path.exists(os.path.join(out, "correctness.json")):
+            # fixes before this baseline are part of it now; kept apart for the report
+            os.replace(os.path.join(out, "correctness.json"),
+                       os.path.join(out, "correctness-before-run%s.json" % os.path.basename(run_dir)))
         shutil.copytree(run_dir, baseline_dir,
                         ignore=shutil.ignore_patterns("vis_payload.npz", "snapshot_repeat"))
         if first_baseline:
@@ -3007,7 +3328,9 @@ def _assemble_profile(args, run_dir, entry, batch_size, floor, workers, nondet):
                    "vis_samples": args.vis_samples, "diagnose_samples": args.diagnose_samples,
                    "snapshot_samples_per_state": args.snapshot_samples,
                    "order": "server-default (random order)"},
+        "format": PROFILE_FORMAT,
         "code_loader": (code_loader_info() or {}).get("version"),
+        "float16_simulation": float16_simulation_info(),
         "load": {"start": getattr(args, "load_start", None), "end": load_info()},
         "floor": None if not floor else {
             k: floor.get(k) for k in ("t_inf_per_sample_mean_seconds", "recommended_batch_size",
@@ -3059,7 +3382,11 @@ def _print_profile(p, baseline_set, baseline_dir):
     if inf.get("per_sample_mean_seconds") is not None:
         print("  inference per sample (batch %s): %s" % (inf["batch_size"], fmt_ms(inf["per_sample_mean_seconds"])))
     if (p.get("metrics") or {}).get("handlers"):
-        print("  metrics + loss:")
+        f16 = p.get("float16_simulation") or {}
+        print("  metrics + loss (each loss one sample at a time, as the evaluation calls it; %s):" % (
+            "float16 inputs, as on the platform" if f16.get("active") else "float32 inputs"))
+        if f16 and not f16.get("active"):
+            print("  warning: %s" % f16.get("reason"))
         _print_handler_table(p["metrics"]["handlers"], "sample")
     if (p.get("instances") or {}).get("handlers"):
         print("  element instances (masks per instance, false positives after inference):")
@@ -3128,8 +3455,11 @@ def _print_user_memory(um):
         print("    [%s] %s — %s" % (f["class"], f["path"][:60], f["detail"]))
     if um.get("import_costs_mb"):
         secs = um.get("import_costs_seconds") or {}
-        print("    import cost alone (unused or late-only packages): %s" % ", ".join(
+        print("    memory an import change would free (on top of the packages the code keeps loaded): %s" % ", ".join(
             "%s %s MB, %s s" % (k, v, secs.get(k, "?")) for k, v in um["import_costs_mb"].items()))
+        for g in um.get("import_groups") or []:
+            print("    load each other — change together: %s (%s MB, %s s together)" % (
+                " + ".join(g["packages"]), g["mb"], g["seconds"]))
     st_unused = (um.get("packages") or {}).get("static_unused_imports") or []
     if st_unused:
         print("    imported but never referenced: %s" % ", ".join(
@@ -3172,9 +3502,97 @@ def expected_total(p, costs, visualized):
                                      costs.get("instances", 0.0)) + nv * costs["visualizers"]
 
 
+def model_total(p, costs):
+    """Expected model-inference seconds over the dataset, on this machine."""
+    return sum((p.get("dataset") or {}).get("state_lengths", {}).values()) * costs["inference"]
+
+
+def code_total(p, costs, visualized):
+    """Expected seconds of the integration's own code: start-up (import + preprocess), encoders,
+    metadata, element instances, metrics, losses and visualizers — everything but the model.
+    This is what the runtime gate judges: on the platform the model runs in the evaluation pod
+    (usually on a GPU) and the dataset code in the generic pods, so the model's local time —
+    often CPU inference — says nothing about the server, while code time carries over."""
+    return expected_total(p, costs, visualized) - model_total(p, costs)
+
+
+def _field_handler(field):
+    """'metadata|scan_position|value' -> 'scan_position' (the handler a snapshot field belongs to)."""
+    parts = field.split(" ")[0].split("|")
+    return parts[1] if len(parts) > 1 else parts[0]
+
+
+# A correctness fix may not also be a speed or memory change. Fixed limits, above the timing
+# noise of two runs of unchanged code (up to ~9% seen), so --min-gain cannot move them.
+CORRECTNESS_MAX_CODE_GAIN = 0.15
+MODEL_TIME_NOISE = 0.10                   # on top of the runtime tolerance, before warning
+CORRECTNESS_MAX_MEMORY_DROP = 0.10        # of the footprint, and at least 128 MB
+
+
+def _correctness_refusal(eq, changed, gain, mem_drop, mem_ref, fields, regression=None,
+                         accept_regression=False, setup_warning=None, min_gain=None):
+    """Why `--correctness-fix` may not accept this run, or None. It keeps a bug fix, never a
+    speed or memory change: not one that changes outputs and also gets faster or smaller (that
+    must land alone), not one with unchanged outputs and a real gain (plain `compare` takes
+    it), and not a memory regression (or, under the memory objective, a slowdown) unless the
+    agent states it as the fix's accepted cost. A slowdown under the runtime objective is
+    recorded with the fix, not refused."""
+    declared = {f.strip() for f in (fields or "").split(",") if f.strip()}
+
+    def is_declared(f):
+        return f in declared or _field_handler(f) in declared
+    missing = [m.split(" @ ")[0] for m in eq.get("missing") or []]
+    if eq.get("error") or (missing and not all(is_declared(f) for f in missing)):
+        return "the equivalence check is incomplete (%s): re-run `tl_perf profile`" % (
+            eq.get("error") or "missing: %s" % ", ".join(sorted(set(missing))[:3]))
+    changed = list(changed) + sorted(set(missing) - set(changed))     # a declared output that vanished
+    if setup_warning:
+        return setup_warning
+    if regression and not accept_regression:
+        return ("%s: if that is the fix's unavoidable cost, re-run with --accept-regression and say so "
+                "in the reason" % regression)
+    if eq.get("equivalent"):
+        if min_gain is not None and gain >= min_gain:
+            return ("the outputs are unchanged and the run is %.0f%% faster: that is a performance change; "
+                    "run plain `tl_perf compare`" % (100 * gain))
+        return None
+    if gain >= CORRECTNESS_MAX_CODE_GAIN or \
+            mem_drop >= max(0.125, CORRECTNESS_MAX_MEMORY_DROP * (mem_ref or 0.0)):
+        return ("the outputs changed AND the run got faster or smaller: land the fix alone first, "
+                "then measure the speed or memory change separately")
+    if not fields:
+        return ("the outputs changed (%s): declare the outputs the fix is meant to change with "
+                "--fields <handler>[,<handler>...]" % ", ".join(changed[:6]))
+    extra = [f for f in changed if not is_declared(f)]
+    if extra:
+        return "outputs changed beyond the declared --fields: %s" % ", ".join(extra[:6])
+    return None
+
+
+def _measure_determinism(run_dir, code_changed):
+    """A second output snapshot of `run_dir`, with the code as profiled, and its determinism.json:
+    the noise record later changes are judged by once this run is the equivalence baseline."""
+    plan = _read_json(os.path.join(run_dir, "plan-snapshot.json"))
+    if plan is None or code_changed:
+        print("  warning: the fix's own noise was not measured (%s); later comparisons use the "
+              "baseline's, re-centred" % ("the code changed after the profile" if code_changed
+                                          else "no snapshot plan in the run"), file=sys.stderr)
+        return
+    print("  measuring the fixed outputs' noise (second snapshot)...", flush=True)
+    plan = dict(plan, snapshot_dir=os.path.join(run_dir, "snapshot_repeat"))
+    w = run_worker("snapshot", plan, run_dir, "snapshot_repeat", 3600)
+    if w.get("error"):
+        print("  warning: the second snapshot failed; later comparisons use the baseline's noise, "
+              "re-centred:\n%s" % w["error"][-800:], file=sys.stderr)
+        return
+    write_json(os.path.join(run_dir, "determinism.json"),
+               determinism(load_snapshot(os.path.join(run_dir, "snapshot")),
+                           load_snapshot(os.path.join(run_dir, "snapshot_repeat"))))
+
+
 def cmd_compare(args):
-    """Equivalence against the ORIGINAL baseline (every step stays lossless relative to the
-    start); gain and memory against the last ACCEPTED run (so each change must earn its own
+    """Equivalence against the ORIGINAL baseline, or the last output-changing correctness fix
+    (every step stays lossless relative to it); gain and memory against the last ACCEPTED run (so each change must earn its own
     gain — after one big win, a useless or slower change must not ride on it). An exit 0
     makes the current run the new accepted reference."""
     out = out_dir(args)
@@ -3196,19 +3614,54 @@ def cmd_compare(args):
         print("tl_perf compare: need a baseline (%s) and a profiled run (%s)" % (base_dir, cur_dir),
               file=sys.stderr)
         return EXIT_BLOCKER
-    base_snap = load_snapshot(os.path.join(base_dir, "snapshot"))
+    if args.correctness_fix is not None and (not args.correctness_fix.strip() or args.no_accept):
+        print("tl_perf compare: --correctness-fix needs a reason (what was wrong, and on the platform how) "
+              "and can't be combined with --no-accept", file=sys.stderr)
+        return EXIT_BLOCKER
+    # Equivalence is judged against the original baseline — or, after a correctness fix that
+    # changed outputs on purpose, against the run that fix was accepted on.
+    eq_dir = accepted.get("equivalence_baseline") or base_dir
+    if not os.path.isdir(os.path.join(eq_dir, "snapshot")):
+        eq_dir = base_dir
+    base_snap = load_snapshot(os.path.join(eq_dir, "snapshot"))
     cur_snap = load_snapshot(os.path.join(cur_dir, "snapshot"))
-    nondet = _read_json(os.path.join(base_dir, "determinism.json")) or {}
-    eq = compare_snapshots(base_snap, cur_snap, nondet, args.rtol, args.atol) \
+    # The noise record of the equivalence baseline: an output-changing correctness fix measures
+    # its own (its outputs can be noisy where the original's were not); else the original's,
+    # re-centred on the fixed outputs.
+    nondet = _read_json(os.path.join(eq_dir, "determinism.json"))
+    if nondet is None:
+        nondet = _read_json(os.path.join(base_dir, "determinism.json")) or {}
+        if os.path.realpath(eq_dir) != os.path.realpath(base_dir) and nondet and base_snap is not None:
+            nondet = recentred(nondet, base_snap)
+    reads = load_snapshot_reads(os.path.join(eq_dir, "snapshot")) or \
+        load_snapshot_reads(os.path.join(cur_dir, "snapshot"))
+    eq = compare_snapshots(base_snap, cur_snap, nondet, args.rtol, args.atol, reads) \
         if base_snap is not None and cur_snap is not None else \
         {"equivalent": False, "error": "snapshot missing"}
+    eq_p = _read_json(os.path.join(eq_dir, "profile.json")) or base_p
+    f16 = [((p.get("float16_simulation") or {}).get("active")) for p in (eq_p, cur_p)]
+    f16_warning = None
+    formats = [p.get("format", 1) for p in (eq_p, cur_p)]
+    if formats[0] != formats[1]:
+        f16_warning = ("the baseline was profiled by an older tl_perf (profile format %d, this run %d: "
+                       "metrics and losses are now run as the platform runs them); outputs can differ for "
+                       "that reason alone: re-take the baseline (`tl_perf profile --set-baseline` on the "
+                       "original code)" % tuple(formats))
+    elif f16[0] != f16[1]:
+        f16_warning = ("the baseline's metrics and losses ran on %s, this run's on %s: their outputs can "
+                       "differ for that reason alone; re-take the baseline (`tl_perf profile --set-baseline` "
+                       "on the original code)" % tuple("float16" if a else "float32" for a in f16))
 
     bc, rc, cc = pipeline_costs(base_p), pipeline_costs(ref_p), pipeline_costs(cur_p)
     bt = expected_total(base_p, bc, args.visualized_samples)
     rt = expected_total(ref_p, rc, args.visualized_samples)
     ct = expected_total(cur_p, cc, args.visualized_samples)
-    gain = (rt - ct) / rt if rt else 0.0                  # this step
-    cumulative = (bt - ct) / bt if bt else 0.0            # since the baseline
+    # The gate judges the integration's own code only; the model's time is reported apart.
+    b_code = code_total(base_p, bc, args.visualized_samples)
+    r_code = code_total(ref_p, rc, args.visualized_samples)
+    c_code = code_total(cur_p, cc, args.visualized_samples)
+    gain = (r_code - c_code) / r_code if r_code else 0.0            # this step
+    cumulative = (b_code - c_code) / b_code if b_code else 0.0      # since the baseline
     rw = (ref_p.get("generation_sorted_what_if") or {}).get("per_sample_seconds") or {}
     cw = (cur_p.get("generation_sorted_what_if") or {}).get("per_sample_seconds") or {}
     # Memory = the user-code footprint of one worker (memory pass, model not loaded); older
@@ -3228,7 +3681,7 @@ def cmd_compare(args):
         triage.get("runtime_fix_memory_growth", 0.05 if status in ("AMBER", "RED") else 0.10)
     tolerance = args.runtime_tolerance if args.runtime_tolerance is not None else \
         triage.get("runtime_tolerance", RUNTIME_TOLERANCE.get(status, 0.03))
-    runtime_change = (ct - rt) / rt if rt else 0.0          # > 0 = slower than the reference
+    runtime_change = (c_code - r_code) / r_code if r_code else 0.0   # > 0 = slower than the reference
     mem_drop = (r_mem - c_mem) if r_mem and c_mem else 0.0
     mem_needed = max(args.min_memory_gain * (r_mem or 0.0), 0.0625)
     loads = [((p.get("load") or {}).get("start") or {}).get("load1") for p in (ref_p, cur_p)]
@@ -3236,6 +3689,20 @@ def cmd_compare(args):
     if all(x is not None for x in loads) and max(loads) > 2.0 * max(min(loads), 1.0):
         load_warning = ("the two runs were taken under different machine load (%.1f vs %.1f); "
                         "re-measure before trusting the gain" % tuple(loads))
+
+    regression = None
+    if args.objective == "memory" and runtime_change > tolerance:
+        regression = "integration code got %.1f%% slower (tolerance %.0f%%)" % (100 * runtime_change, 100 * tolerance)
+    elif args.objective != "memory" and mem_increase > max_mem_increase and (c_mem - r_mem) > 0.0625:
+        regression = "memory grew %.1f%% (allowed %.0f%%)" % (100 * mem_increase, 100 * max_mem_increase)
+    # The model is not gated (lossless fixes don't change it), but a model that got clearly
+    # slower means something around it changed: say so.
+    r_model, c_model = model_total(ref_p, rc), model_total(cur_p, cc)
+    model_warning = None
+    if r_model and (c_model - r_model) / r_model > tolerance + MODEL_TIME_NOISE:
+        model_warning = ("model inference got %.0f%% slower (%.1f s -> %.1f s): not gated, but check what "
+                         "changed around the model (input dtype or shape, session options, threads)" % (
+                             100 * (c_model - r_model) / r_model, r_model, c_model))
 
     if not eq.get("equivalent"):
         code = EXIT_NOT_EQUIVALENT
@@ -3252,6 +3719,26 @@ def cmd_compare(args):
         code = EXIT_NO_GAIN
     else:
         code = EXIT_OK
+    correctness = None
+    if args.correctness_fix is not None:
+        # A correctness fix is kept for what it fixes, not for a gain: whatever the verdict
+        # would have been, it is accepted with its reason, so `restore` keeps it. One that
+        # changes outputs is listed apart in the report for a person to check.
+        changed = sorted((eq.get("mismatched_fields") or {}).keys()) + \
+            sorted(f for f, d in (eq.get("nondeterministic_fields") or {}).items() if not d.get("ok"))
+        refuse = _correctness_refusal(eq, changed, gain, mem_drop, r_mem, args.fields, regression,
+                                      args.accept_regression, f16_warning, args.min_gain)
+        if refuse:
+            print("tl_perf compare --correctness-fix: not accepted: %s" % refuse, file=sys.stderr)
+            return EXIT_BLOCKER
+        correctness = {"run": cur_dir, "reason": args.correctness_fix.strip(),
+                       "verdict_without_it": code, "accepted_regression": regression,
+                       "outputs_changed": not eq.get("equivalent"),
+                       "changed_fields": changed + sorted({m.split(" @ ")[0] for m in eq.get("missing") or []}
+                                                          - set(changed)), "declared_fields": args.fields,
+                       "code_change": -gain, "memory_change": mem_increase,
+                       "date": time.strftime("%Y-%m-%d %H:%M")}
+        code = EXIT_OK
     report = {
         "baseline": base_dir, "reference": ref_dir, "run": cur_dir, "exit_code": code,
         "equivalence": eq,
@@ -3259,8 +3746,17 @@ def cmd_compare(args):
         "startup_seconds_per_worker": {"baseline": startup_seconds(base_p), "reference": startup_seconds(ref_p),
                                        "current": startup_seconds(cur_p)},
         "sorted_what_if_generation_mean": {"reference": rw.get("mean"), "current": cw.get("mean")},
-        "expected_total_seconds": {"baseline": bt, "reference": rt, "current": ct,
-                                   "gain": gain, "cumulative_gain": cumulative},
+        "equivalence_baseline": eq_dir,
+        "expected_total_seconds": {"baseline": bt, "reference": rt, "current": ct},
+        "integration_code_seconds": {"baseline": b_code, "reference": r_code, "current": c_code,
+                                     "gain": gain, "cumulative_gain": cumulative},
+        "model_seconds": {"baseline": model_total(base_p, bc), "reference": model_total(ref_p, rc),
+                          "current": model_total(cur_p, cc),
+                          "note": "model inference on this machine; not part of the runtime gate"},
+        "float16_simulation": cur_p.get("float16_simulation"),
+        "float16_warning": f16_warning,
+        "model_warning": model_warning,
+        "correctness_fix": correctness,
         "objective": args.objective,
         "memory_status": status,
         "peak_rss_gb": {"reference": r_mem, "current": c_mem, "increase": mem_increase, "source": mem_source},
@@ -3276,7 +3772,17 @@ def cmd_compare(args):
     write_json(os.path.join(out, "compare.json"), report)
     patch = None
     if code == EXIT_OK and not args.no_accept:
-        write_json(os.path.join(out, "accepted.json"), {"run": cur_dir})
+        acc = {"run": cur_dir}
+        if correctness and correctness["outputs_changed"]:
+            acc["equivalence_baseline"] = cur_dir        # later changes must keep the fixed outputs
+            _measure_determinism(cur_dir, report["code_changed_since_profile"])
+        elif accepted.get("equivalence_baseline"):
+            acc["equivalence_baseline"] = accepted["equivalence_baseline"]
+        write_json(os.path.join(out, "accepted.json"), acc)
+        if correctness:
+            log = _read_json(os.path.join(out, "correctness.json")) or []
+            log = [c for c in log if os.path.realpath(c.get("run", "")) != os.path.realpath(cur_dir)]
+            write_json(os.path.join(out, "correctness.json"), log + [correctness])
         if not already_accepted:
             patch = code_mod.promote(out, ref_dir, cur_dir)
     bw = rw  # printed as the reference column below
@@ -3293,6 +3799,10 @@ def cmd_compare(args):
         print("    %s: %s (nondeterministic; distribution check mean %.4g->%.4g, std %.4g->%.4g)" % (
             "ok" if info["ok"] else "SHIFTED", field, b.get("mean", 0), c.get("mean", 0),
             b.get("std", 0), c.get("std", 0)))
+    for field, info in (eq.get("fed_a_noisy_input") or {}).items():
+        print("    %s: reads a nondeterministic input: %d samples compared within 3x their own or the "
+              "field's typical baseline difference (%d beyond it, %d allowed)" % (
+                  field, info["samples"], info["beyond_own"], info["allowed_beyond"]))
     for m in eq.get("missing") or []:
         print("    missing: %s" % m)
     print("  %-12s %12s %12s %12s" % ("per sample", "baseline", "reference", "current"))
@@ -3302,8 +3812,11 @@ def cmd_compare(args):
                                       "%.2f s" % startup_seconds(ref_p), "%.2f s" % startup_seconds(cur_p)))
     if bw.get("mean") and cw.get("mean"):
         print("  %-12s %12s %12s %12s" % ("gen (sorted)", "", fmt_ms(bw["mean"]), fmt_ms(cw["mean"])))
-    print("  expected total: %.1f s -> %.1f s (this change %+.1f%%; since baseline %+.1f%%)" % (
-        rt, ct, -100.0 * gain, -100.0 * cumulative))
+    print("  integration code: %.1f s -> %.1f s (this change %+.1f%%; since baseline %+.1f%%) — the gate" % (
+        r_code, c_code, -100.0 * gain, -100.0 * cumulative))
+    print("  model inference: %.1f s -> %.1f s on this machine (not gated: the model is not what "
+          "lossless fixes change); expected total %.1f s -> %.1f s" % (
+              model_total(ref_p, rc), model_total(cur_p, cc), rt, ct))
     if r_mem and c_mem:
         print("  memory (%s): %.2f GB -> %.2f GB (%+.1f%%)" % (mem_source, r_mem, c_mem, 100 * mem_increase))
     if args.objective == "memory":
@@ -3311,9 +3824,19 @@ def cmd_compare(args):
             status, mem_needed, 100 * runtime_change, 100 * tolerance))
     if load_warning:
         print("  warning: %s" % load_warning)
+    if f16_warning:
+        print("  warning: %s" % f16_warning)
+    if model_warning:
+        print("  warning: %s" % model_warning)
     if report["code_changed_since_profile"]:
         print("  warning: the code changed after this profile (%s); the saved code is the profiled one"
               % ", ".join(report["code_changed_since_profile"]))
+    if correctness:
+        print("  accepted as a CORRECTNESS FIX (without it: exit %d): %s" % (
+            correctness["verdict_without_it"], correctness["reason"]))
+        if correctness["outputs_changed"]:
+            print("  outputs changed (%s): listed for a person to check in the report; later changes are "
+                  "compared with this run's outputs" % ", ".join(correctness["changed_fields"][:6]))
     if code == EXIT_OK and not args.no_accept:
         print("  accepted: this run is now the reference for the next change")
         if patch:
@@ -3367,6 +3890,7 @@ def _evidence(p):
 
 
 RUNTIME_TOLERANCE = {"RED": 0.15, "AMBER": 0.03, "GREEN": 0.03}   # runtime a memory fix may cost
+MIN_CODE_SHARE = 0.10                # a candidate this share of integration-code time is worth a look
 PRIORITIES = ("runtime", "memory")
 PRIORITY_MEMORY_TOLERANCE = 0.15     # runtime a memory fix may cost with memory first
 
@@ -3463,12 +3987,26 @@ def memory_candidates(p):
                       "evidence": evidence, "lossless_hint": hint, "size_known": sized})
 
     secs = um.get("import_costs_seconds") or {}
+    grouped = {}
+    for g in um.get("import_groups") or []:
+        for name in g["packages"]:
+            grouped[name] = g
+    for g in um.get("import_groups") or []:
+        add("M1", " + ".join(g["packages"]), (g.get("mb") or 0) * 2 ** 20, 0.8,
+            ["these packages load each other: making one lazy or removing it frees nothing while another "
+             "still loads it — change them together, as one candidate",
+             "together they would free %s MB and %s s per worker" % (g.get("mb"), g.get("seconds"))],
+            True, sized=bool(g.get("mb")))
+        covered.update(g["packages"])
     for f in um.get("findings") or []:
+        if f["class"] == "M1" and f["path"] in grouped:
+            continue
         nbytes = f["bytes"]
         ev = [f["detail"]]
-        if f["class"] == "M1" and costs.get(f["path"]):
+        if f["class"] == "M1" and costs.get(f["path"]) is not None:
             nbytes = costs[f["path"]] * 2 ** 20
-            ev.append("importing it alone: %s MB, %s s" % (costs[f["path"]], secs.get(f["path"], "?")))
+            ev.append("would free %s MB and %s s per worker (measured on top of the packages the code keeps "
+                      "loaded)" % (costs[f["path"]], secs.get(f["path"], "?")))
         conf = {True: 0.8, None: 0.5, False: 0.3}.get(f.get("lossless_hint"), 0.5)
         add(f["class"], f["path"], nbytes, conf, ev, f.get("lossless_hint"), sized=nbytes > 0)
         covered.add(f["path"])
@@ -3504,7 +4042,7 @@ def memory_candidates(p):
 
 def cmd_score(args):
     out = out_dir(args)
-    p = _read_json(args.profile or os.path.join(out, "profile.json"))
+    p = _read_json(args.profile) if args.profile else accepted_profile(out)
     if p is None:
         print("tl_perf score: no profile.json; run `tl_perf profile` first", file=sys.stderr)
         return EXIT_BLOCKER
@@ -3555,11 +4093,26 @@ def cmd_score(args):
     um = p.get("user_memory") or {}
     for f in um.get("findings") or []:
         sec = (um.get("import_costs_seconds") or {}).get(f["path"])
-        if f["class"] == "M1" and f.get("variant", "unused") == "unused" and sec:
+        if f["class"] == "M1" and f.get("variant", "unused") == "unused" and sec and \
+                f["path"] not in {n for g in um.get("import_groups") or [] for n in g["packages"]}:
             add("startup", "startup:import:%s" % f["path"], {"kind": "startup", "name": "import %s" % f["path"],
                                                              "per_sample_mean_seconds": sec}, 1)
             c = candidates[-1]
             c["evidence"] = [f["detail"], "importing it alone takes %s s per worker process" % sec]
+            c["confidence"], c["priority"] = 0.8, c["expected_seconds"] * 0.8
+    unused_names = {f["path"] for f in um.get("findings") or []
+                    if f["class"] == "M1" and f.get("variant", "unused") == "unused"}
+    for g in um.get("import_groups") or []:
+        unused_here = sorted(set(g["packages"]) & unused_names)
+        if g.get("seconds") and unused_here:
+            name = " + ".join(g["packages"])
+            lazy = sorted(set(g["packages"]) - unused_names)
+            add("startup", "startup:import:%s" % name, {"kind": "startup", "name": "import %s" % name,
+                                                         "per_sample_mean_seconds": g["seconds"]}, 1)
+            c = candidates[-1]
+            c["evidence"] = ["packages that load each other: remove %s%s, in one change" % (
+                                 ", ".join(unused_here), "; make lazy %s" % ", ".join(lazy) if lazy else ""),
+                             "importing them takes %s s per worker process" % g["seconds"]]
             c["confidence"], c["priority"] = 0.8, c["expected_seconds"] * 0.8
     candidates.sort(key=lambda c: -c["priority"])
     for i, c in enumerate(candidates, 1):
@@ -3573,6 +4126,11 @@ def cmd_score(args):
               "visualizers": costs["visualizers"] * nv,
               "startup": startup.get("mean", 0.0)}
     grand = sum(totals.values()) or 1.0
+    code_seconds = (grand - totals["inference"]) or 1.0
+    for c in candidates:       # the PICK rule reads this share: the gate judges integration code only
+        c["share_of_code"] = c["expected_seconds"] / code_seconds
+        # cheap next to a (CPU) inference, but a real share of the code: on a GPU server it counts
+        c["minor"] = c["minor"] and c["share_of_code"] < MIN_CODE_SHARE
     budget_gb, budget_source = memory_budget(args.memory_gb)
     triage = memory_triage(p, budget_gb, budget_source, args.memory_symptom, args.red_share,
                            args.amber_share, args.amber_holder_gb, priority=args.priority)
@@ -3581,6 +4139,9 @@ def cmd_score(args):
         "samples_total": n, "visualized_samples_assumed": nv,
         "producer_to_inference_ratio": costs["generation"] / t_inf if t_inf else None,
         "shares": {k: v / grand for k, v in totals.items()},
+        "integration_code_seconds": code_seconds,
+        "code_shares": {k: v / code_seconds for k, v in totals.items() if k != "inference"},
+        "model_seconds": totals["inference"],
         "expected_seconds": totals,
         "notes": notes,
         "candidates": candidates,
@@ -3604,15 +4165,17 @@ def cmd_score(args):
               report["producer_to_inference_ratio"])
     print("  share of expected runtime: %s" % ", ".join(
         "%s %.0f%%" % (k, 100 * v) for k, v in sorted(report["shares"].items(), key=lambda kv: -kv[1])))
+    print("  integration code %.1f s (what the runtime gate judges); model inference %.1f s on this "
+          "machine (reported apart, not gated)" % (code_seconds, totals["inference"]))
     for note in notes:
         print("  evidence: %s" % note)
-    print("  %4s %-11s %-34s %11s %8s %10s %5s" % ("rank", "block", "handler", "mean/sample", "x inf",
-                                                  "expected", "conf"))
+    print("  %4s %-11s %-34s %11s %8s %10s %6s %5s" % ("rank", "block", "handler", "mean/sample", "x inf",
+                                                       "expected", "% code", "conf"))
     for c in candidates[:args.top]:
-        print("  %4d %-11s %-34s %11s %8s %9.1fs %5.2f%s" % (
+        print("  %4d %-11s %-34s %11s %8s %9.1fs %5.0f%% %5.2f%s" % (
             c["rank"], c["block"], c["handler"][:34], fmt_ms(c["per_sample_mean_seconds"]),
             "%.2f" % c["ratio_to_inference"] if c["ratio_to_inference"] is not None else "-",
-            c["expected_seconds"], c["confidence"], "  (minor)" if c["minor"] else ""))
+            c["expected_seconds"], 100 * c["share_of_code"], c["confidence"], "  (minor)" if c["minor"] else ""))
         for e in c["evidence"][:3]:
             print("       - %s" % e)
     _print_memory_score(report["memory"], 5)
@@ -3822,6 +4385,7 @@ def _batch_support(integ, lm, specs, pool):
     """Run every wired metric/loss on a batch of 2 real samples: they must accept a batch."""
     import numpy as np
     model_inputs, handlers = mapping_info()
+    downcast = engine_downcast() or (lambda v: v)      # the platform's float16, as in profile
     status = {}
     for state, ids in integ.sample_ids.items():
         if len(ids) < 2:
@@ -3840,7 +4404,7 @@ def _batch_support(integ, lm, specs, pool):
                 continue
             key = "%s:%s" % (kind, name)
             try:
-                tensors = {arg: resolve_arg(t, s, inputs, gts, preds) for arg, (t, s) in args.items()}
+                tensors = {arg: downcast(resolve_arg(t, s, inputs, gts, preds)) for arg, (t, s) in args.items()}
                 call = _metric_caller(integ.loader, kind, name)
                 with working_dir(integ.root), captured_stdout():
                     out = call(name, np.array([r[0] for r in rows]), integ.states[state], tensors)
@@ -3944,25 +4508,37 @@ def _first_sentence(text, n=110):
     return s + " …"
 
 
-def _latest_profile(out):
-    runs = os.path.join(out, "runs")
-    names = sorted((d for d in os.listdir(runs) if d.isdigit()), reverse=True) if os.path.isdir(runs) else []
-    for name in names:
-        p = _read_json(os.path.join(runs, name, "profile.json"))
+def _correctness_log(out):
+    """Every correctness fix accepted: the current log and those archived by --set-baseline."""
+    import glob
+    log = []
+    for path in sorted(glob.glob(os.path.join(out, "correctness-before-run*.json"))) + \
+            [os.path.join(out, "correctness.json")]:
+        log += _read_json(path) or []
+    return log
+
+
+def accepted_profile(out):
+    """The profile of the last accepted run (compare exit 0), else the baseline's, else the
+    latest — never a run compare rejected and `restore` undid."""
+    run = (_read_json(os.path.join(out, "accepted.json")) or {}).get("run")
+    for d in ([run] if run else []) + [os.path.join(out, "baseline")]:
+        p = _read_json(os.path.join(d, "profile.json"))
         if p:
             return p
-    return None
+    return _read_json(os.path.join(out, "profile.json"))
 
 
 def _report_context(doc, out):
     before = _read_json(os.path.join(out, "baseline", "profile.json"))
-    after = _latest_profile(out)
+    after = accepted_profile(out)
     if after and before and after.get("run") == before.get("run") and after.get("created") == before.get("created"):
         after = None
     return {"preflight": _read_json(os.path.join(out, "preflight.json")) or {},
             "floor": _read_json(os.path.join(out, "floor.json")) or {},
             "fit": _read_json(os.path.join(out, "fit.json")) or {},
             "before": before, "after": after, "visualized": doc.get("visualized_samples"),
+            "correctness": _correctness_log(out),
             "memory_status": (doc.get("memory") or {}).get("status") or
             (((_read_json(os.path.join(out, "score.json")) or {}).get("memory") or {}).get("status"))}
 
@@ -4004,11 +4580,15 @@ def _offline_facts(doc, ctx, priority, lead):
         bt = expected_total(before, pipeline_costs(before), vis)
         n = _n_samples(before)
         scope = "for %s samples%s, on this machine" % ("{:,}".format(n), ", %s visualized" % "{:,}".format(vis) if vis else "")
+        bcode = code_total(before, pipeline_costs(before), vis)
         if after:
             at = expected_total(after, pipeline_costs(after), vis)
-            runtime = "**Expected runtime:** %.0f s → %.0f s (%+.0f%%) %s." % (bt, at, 100 * (at - bt) / bt if bt else 0, scope)
+            acode = code_total(after, pipeline_costs(after), vis)
+            runtime = ("**Integration code time:** %.0f s → %.0f s (%+.0f%%) %s; with the model's inference, "
+                       "%.0f s → %.0f s." % (bcode, acode, 100 * (acode - bcode) / bcode if bcode else 0, scope, bt, at))
         else:
-            runtime = "**Expected runtime:** %.0f s %s (no profile after the changes)." % (bt, scope)
+            runtime = ("**Integration code time:** %.0f s %s (no accepted change after the baseline); with the "
+                       "model's inference, %.0f s." % (bcode, scope, bt))
     ub = (before or {}).get("user_memory") or {}
     ua = (after or {}).get("user_memory") or {}
     status = ctx["memory_status"]
@@ -4056,6 +4636,10 @@ def _time_section(doc, ctx):
     su = startup_seconds(cur)
     rows.append(["start-up (once per worker)", "%.1f s" % startup_seconds(before) if before else "-",
                  "%.1f s" % startup_seconds(after) if after else "-", _pct_share(su, total), "-"])
+    rows.append(["**integration code** (all but inference: what the runtime gate judges)",
+                 "%.0f s" % code_total(before, bc, vis) if before else "-",
+                 "%.0f s" % code_total(after, ac, vis) if after else "-",
+                 _pct_share(code_total(cur, cc, vis), total), ""])
     rows.append(["**expected total**", "%.0f s" % expected_total(before, bc, vis) if before else "-",
                  "%.0f s" % expected_total(after, ac, vis) if after else "-", "100%", ""])
     return ["### Where the time goes", "",
@@ -4277,6 +4861,48 @@ def _appendix1(doc, ctx):
     return L
 
 
+def _model_time_line(ctx):
+    """The model's own time, apart from the integration code the lossless loop judged."""
+    cur = ctx["after"] or ctx["before"]
+    if not cur:
+        return None
+    costs = pipeline_costs(cur)
+    if not costs["inference"]:
+        return None
+    total = expected_total(cur, costs, ctx["visualized"])
+    dev = ((ctx["floor"].get("device") or {}).get("label")) or "this machine"
+    return ("**Model inference:** %s per sample on %s, %.0f s of the expected %.0f s. Lossless fixes don't change "
+            "the model, so this time is not in the runtime gate; on the server the model runs in its own "
+            "evaluation pod (usually a GPU). Reducing it means a change to the model or how it runs — batch "
+            "size, precision, export, hardware — listed below when any were found." % (
+                fmt_ms(costs["inference"]), dev, model_total(cur, costs), total))
+
+
+_VERDICT_WORDS = {0: "accepted", 8: "outputs changed", 9: "no gain", 10: "memory grew", 12: "slower"}
+
+
+def _correctness_section(ctx):
+    """Every change accepted with `compare --correctness-fix`, with what compare would have said
+    without it. A person checks those that changed outputs — compare could not prove them right."""
+    fixes = ctx.get("correctness") or []
+    if not fixes:
+        return []
+    changed = any(c.get("outputs_changed") for c in fixes)
+    rows = []
+    for c in fixes:
+        v = c.get("verdict_without_it")
+        verdict = "%s (exit %s)" % (_VERDICT_WORDS.get(v, "exit"), v) if v is not None else "-"
+        if c.get("accepted_regression"):
+            verdict += "; accepted cost: %s" % c["accepted_regression"]
+        rows.append(["`%s`" % os.path.basename(os.path.normpath(c["run"])), c.get("reason", ""), verdict,
+                     ", ".join(c.get("changed_fields") or []) or "none"])
+    title = "### Correctness fixes" + (" — please check those that changed outputs" if changed else "")
+    return [title, "",
+            "Kept because they fix a bug, not because they are faster. Those that changed outputs differ "
+            "from the original code's: check them before you merge.", "",
+            _md_table(["run", "why", "verdict without it", "outputs that changed"], rows), ""]
+
+
 def _part1(doc, ctx, priority):
     L = ["## Part 1 — Offline: your integration's code", "", "### Summary", ""]
     if doc.get("summary"):
@@ -4287,12 +4913,17 @@ def _part1(doc, ctx, priority):
     tim = _time_section(doc, ctx)
     L += (mem + tim) if lead else (tim + mem)
     L += _changes_section(doc) + _tradeoffs_section(doc, priority) + _remaining_section(doc, lead)
-    if doc.get("lossy_options"):
-        L += ["### Decisions for you", "",
-              "Options that would change outputs; none is applied without your consent.", "",
-              _md_table(["option", "expected gain", "what changes", "decision"],
-                        [[o.get("option", ""), o.get("gain", ""), o.get("cost", ""), o.get("decision", "pending")]
-                         for o in doc["lossy_options"]]), ""]
+    L += _correctness_section(ctx)
+    model = _model_time_line(ctx)
+    if doc.get("lossy_options") or model:
+        L += ["### Decisions for you", ""]
+        if model:
+            L += [model, ""]
+        if doc.get("lossy_options"):
+            L += ["Options that would change outputs; none is applied without your consent.", "",
+                  _md_table(["option", "expected gain", "what changes", "decision"],
+                            [[o.get("option", ""), o.get("gain", ""), o.get("cost", ""), o.get("decision", "pending")]
+                             for o in doc["lossy_options"]]), ""]
     L += _server_check(doc.get("server_validation"))
     if doc.get("coverage_caveats"):
         L += ["### Not verified", ""] + ["- %s" % x for x in doc["coverage_caveats"]] + [""]
@@ -4451,7 +5082,8 @@ def build_parser():
     p.set_defaults(func=cmd_profile)
 
     p = sub.add_parser("score", parents=[common], help="rank optimization candidates from a profile")
-    p.add_argument("--profile", default=None, help="profile.json (default: latest)")
+    p.add_argument("--profile", default=None,
+                   help="profile.json (default: the last accepted run, else the baseline)")
     p.add_argument("--static", default=None,
                    help="JSON list of static-read findings: [{handler, code, message}]")
     p.add_argument("--visualized-samples", type=int, default=None,
@@ -4496,6 +5128,15 @@ def build_parser():
     p.add_argument("--runtime-tolerance", type=float, default=None,
                    help="memory objective: allowed runtime increase (default from score's triage)")
     p.add_argument("--visualized-samples", type=int, default=None)
+    p.add_argument("--correctness-fix", default=None, metavar="REASON",
+                   help="keep this change as a correctness fix whatever the verdict (no gain, changed "
+                        "outputs): records the reason; output changes are listed in the report")
+    p.add_argument("--fields", default=None, metavar="HANDLERS",
+                   help="with --correctness-fix: the outputs the fix is meant to change (handler names or "
+                        "snapshot fields, comma-separated); required when outputs change")
+    p.add_argument("--accept-regression", action="store_true",
+                   help="with --correctness-fix: accept the fix although the code got slower or its memory "
+                        "grew beyond the gate (its unavoidable cost; say so in the reason)")
     p.set_defaults(func=cmd_compare)
 
     p = sub.add_parser("restore", parents=[common],
