@@ -17,10 +17,13 @@ and says so.
 - **Header** — date, run mode (offline only / + smoke check / + online diagnostics),
   code-loader version, and the priority with its reason.
 - **Part 1 — Offline: your integration's code** (always). Summary (your `summary` plus
-  generated facts: memory per worker, expected runtime before → after, model floor, changes
-  kept) · Where the memory goes · Where the time goes (per block, share of the total, ×
-  model floor) · What we changed (one row per change) · Trade-offs taken · Remaining
-  bottlenecks, ranked, each with its owner · Decisions for you (`lossy_options`) · Server
+  generated facts: memory per worker, integration-code time before → after (and with the
+  model's inference), model floor, changes kept; "after" is the last accepted run) · Where the
+  memory goes · Where the time goes (per block, share of the total, × model floor, and the
+  integration-code total the runtime gate judged) · What we changed (one row per change) ·
+  Trade-offs taken · Remaining bottlenecks, ranked, each with its owner · Correctness fixes
+  that changed outputs (from `compare --correctness-fix`, for the reader to check) · Decisions
+  for you (the model's inference time, then `lossy_options`) · Server
   check (smoke) · Not verified · **Appendix 1** (environment, component timings with
   P50–P99 for components ≥ 1 % of their block, each change in detail).
 - **Part 2 — Online: bottlenecks on the Tensorleap server** (only for an approved
