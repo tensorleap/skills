@@ -139,7 +139,8 @@ class CompareVerdicts(unittest.TestCase):
         # A real per-sample cost: at ~0.1 ms/sample, scheduler noise alone exceeds 5%.
         self.profile(SYNTH_DECODE_MS="3")
         self.profile(SYNTH_DECODE_MS="3")
-        proc = self.synth.run("compare")
+        # a gain bar well above timing noise (up to ~9% seen between identical runs)
+        proc = self.synth.run("compare", "--min-gain", "0.25")
         self.assertEqual(proc.returncode, tl_perf.EXIT_NO_GAIN, proc.stdout + proc.stderr)
 
     def test_nondeterministic_outputs_use_the_distribution_check(self):

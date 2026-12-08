@@ -1546,6 +1546,7 @@ class Snapshot:
         self.samples = []
         self.arrays = {}
         self.meta = {}
+        self.reads = None
 
     def add_sample(self, key):
         self.samples.append(key)
@@ -1565,7 +1566,31 @@ class Snapshot:
         os.makedirs(directory, exist_ok=True)
         np.savez_compressed(os.path.join(directory, "snapshot.npz"), **self.arrays)
         write_json(os.path.join(directory, "snapshot.json"),
-                   {"samples": self.samples, "meta": self.meta})
+                   {"samples": self.samples, "meta": self.meta, "reads": self.reads})
+
+
+def snapshot_source(ntype, source):
+    """The snapshot field prefix ('input|image', 'gt|mask', 'prediction|0') of a handler argument."""
+    if ntype.startswith("Input"):
+        return ("input|%s" % source).replace("/", "_")
+    if ntype == "GroundTruth":
+        return ("gt|%s" % source).replace("/", "_")
+    suffix = ntype[len("Prediction"):] if ntype.startswith("Prediction") else ""
+    return "prediction|%s" % suffix if suffix.isdigit() else None
+
+
+def snapshot_reads(handlers, feed):
+    """{"handlers": {"metric|name": [source prefixes]}, "model_feed": [input prefixes]}."""
+    out = {}
+    for kind, name, args in handlers:
+        out[("%s|%s" % (kind, name)).replace("/", "_")] = sorted(
+            {snapshot_source(t, src) for t, src in args.values()} - {None})
+    return {"handlers": out, "model_feed": [("input|%s" % f).replace("/", "_") for f in feed or []]}
+
+
+def load_snapshot_reads(directory):
+    """What each handler of a snapshot reads (None for snapshots taken before it was recorded)."""
+    return (_read_json(os.path.join(directory, "snapshot.json")) or {}).get("reads")
 
 
 def load_snapshot(directory):
@@ -1654,8 +1679,66 @@ def determinism(run1, run2):
     for field, samples in nondet.items():
         fields[field] = {"samples": samples,
                          "run1": field_stats(run1, field, set(samples)),
-                         "run2": field_stats(run2, field, set(samples))}
+                         "run2": field_stats(run2, field, set(samples)),
+                         "max_abs_diff": _max_abs_diff(run1, run2, field, samples)}
     return fields
+
+
+def _max_abs_diff(run1, run2, field, samples):
+    """Largest element-wise difference of a numeric field between two runs (None if not numeric)."""
+    import numpy as np
+    worst = None
+    for s in samples:
+        a, b = run1.get((field, s)), run2.get((field, s))
+        try:
+            a = np.asarray(a, dtype=np.float64)
+            b = np.asarray(b, dtype=np.float64)
+        except (TypeError, ValueError):
+            return None
+        if a.shape != b.shape or not a.size:
+            return None
+        d = np.abs(a - b)
+        d = d[np.isfinite(d)]
+        if d.size:
+            worst = max(worst or 0.0, float(d.max()))
+    return worst
+
+
+def recentred(nondet, snap):
+    """The baseline's run-to-run spread, centred on another snapshot (the run an output-changing
+    correctness fix was accepted on): its outputs are the new reference, its noise is the same."""
+    out = {}
+    for field, info in nondet.items():
+        r1 = field_stats(snap, field, set(info["samples"]))
+        o1, o2 = info.get("run1"), info.get("run2")
+        r2 = None if r1 is None or o1 is None or o2 is None else \
+            dict(r1, mean=r1["mean"] + o2["mean"] - o1["mean"], std=max(0.0, r1["std"] + o2["std"] - o1["std"]))
+        out[field] = dict(info, run1=r1, run2=r2)
+    return out
+
+
+def _within_tolerance(a, b, tol):
+    """(ok, detail): numeric values may differ element-wise by `tol`; anything else must be equal."""
+    import numpy as np
+    try:
+        x = np.asarray(a)
+        y = np.asarray(b)
+    except Exception:
+        return values_equal(a, b)
+    if x.dtype.kind not in "biuf" or y.dtype.kind not in "biuf":
+        return values_equal(a, b)
+    if x.shape != y.shape:
+        return False, "shape %s vs %s" % (x.shape, y.shape)
+    x, y = x.astype(np.float64), y.astype(np.float64)
+    d = np.abs(x - y)
+    # + one float16 step: a value computed from float16-stored noisy inputs can land one step
+    # away even where the two baseline runs happened to round alike
+    allowed = tol + 2.0 ** -10 * np.abs(x) + 1e-6
+    bad = ~((d <= allowed) | (np.isnan(x) & np.isnan(y)))
+    if not bad.any():
+        return True, ""
+    return False, "max abs diff %.3g, beyond the baseline's run-to-run difference %.3g" % (
+        float(np.nanmax(d)), tol)
 
 
 def _within_band(cur, r1, r2, stat, rel):
@@ -1668,49 +1751,76 @@ def _within_band(cur, r1, r2, stat, rel):
     return abs(cur[stat] - r1[stat]) <= band
 
 
-def compare_snapshots(base, cur, nondet, rtol, atol):
+def compare_snapshots(base, cur, nondet, rtol, atol, reads=None):
+    """Every value of `cur` against `base`, bit for bit, except:
+    - a nondeterministic input, ground truth, prediction or metadata field (it differs between
+      two runs of unchanged code): judged on its distribution;
+    - a metric, loss or visualizer that reads a nondeterministic input, ground truth or
+      prediction (a prediction counts when a nondeterministic input feeds the model): compared
+      sample by sample, each value within 3x its own largest difference between the two
+      baseline runs (0 when they agreed), plus one float16 step. Non-numeric values: exact.
+    `reads` (from the snapshot) says which handler reads what; without it every metric, loss
+    and visualizer counts as reading every noisy field."""
     mismatched, distribution, missing, checked = {}, {}, [], 0
-    # A metric, loss or visualizer fed a nondeterministic input or prediction is itself
-    # nondeterministic for that sample, even when its two baseline runs happened to agree
-    # (float16 inputs round small differences away most of the time, not always).
-    upstream = {s for f, info in nondet.items() if f.split("|")[0] in ("input", "gt", "prediction")
-                for s in info["samples"]}
-    downstream = {}
+    noisy = {}          # source prefix -> samples where it differed between the baseline runs
+    for f, info in nondet.items():
+        if f.split("|")[0] in ("input", "gt", "prediction"):
+            noisy.setdefault("|".join(f.split("|")[:2]), set()).update(info["samples"])
+    feed_noise = set()
+    for src in (reads or {}).get("model_feed") or []:
+        feed_noise |= noisy.get(src, set())
+    all_noise = set().union(*noisy.values()) if noisy else set()
+
+    def handler_samples(prefix):
+        """Samples on which a metric/loss/visualizer reads a noisy value."""
+        srcs = ((reads or {}).get("handlers") or {}).get(prefix)
+        if srcs is None:
+            return all_noise
+        out = set()
+        for src in srcs:
+            out |= noisy.get(src, set())
+            if src.startswith("prediction|"):
+                out |= feed_noise
+        return out
+
+    downstream = {}     # handler prefix -> samples judged with a per-sample tolerance
+    for field in {f for (f, _s) in base}:
+        if field.split("|")[0] in ("metric", "loss", "visualizer"):
+            prefix = "|".join(field.split("|")[:2])
+            if prefix not in downstream:
+                downstream[prefix] = handler_samples(prefix)
+    fed_noise = {}      # field -> {"samples", "tolerance"}
     for key, bv in base.items():
         field, sample = key
         if key not in cur:
             missing.append("%s @ %s" % key)
             continue
-        if field in nondet and sample in set(nondet[field]["samples"]):
+        prefix = "|".join(field.split("|")[:2])
+        if sample in downstream.get(prefix, ()):
+            tol = 3.0 * ((nondet.get(field) or {}).get("max_abs_diff") or 0.0)
+            ok, detail = _within_tolerance(bv, cur[key], max(tol, atol))
+            info = fed_noise.setdefault(field, {"samples": 0, "tolerance": tol})
+            info["samples"] += 1
+        elif field in nondet and sample in set(nondet[field]["samples"]):
             continue
-        if sample in upstream and field.split("|")[0] in ("metric", "loss", "visualizer"):
-            downstream.setdefault(field, set()).add(sample)   # judged by distribution below
-            continue
+        else:
+            ok, detail = values_equal(bv, cur[key], rtol, atol)
         checked += 1
-        ok, detail = values_equal(bv, cur[key], rtol, atol)
         if not ok:
             mismatched.setdefault(field, []).append({"sample": sample, "detail": detail})
     for field, info in nondet.items():
+        if field in fed_noise and set(info["samples"]) <= downstream.get("|".join(field.split("|")[:2]), set()):
+            continue                     # compared sample by sample above
         stats = field_stats(cur, field, set(info["samples"]))
         ok = _within_band(stats, info["run1"], info["run2"], "mean", 0.02) and \
             _within_band(stats, info["run1"], info["run2"], "std", 0.05)
         distribution[field] = {"ok": ok, "baseline": info["run1"], "current": stats}
-    for field, samples in downstream.items():
-        key = field if field not in distribution else "%s (fed a noisy input)" % field
-        # fed a nondeterministic input: within the same allowance as a nondeterministic field,
-        # measured against the baseline's own values for those samples
-        b, stats = field_stats(base, field, samples), field_stats(cur, field, samples)
-        ok = _within_band(stats, b, b, "mean", 0.02) and _within_band(stats, b, b, "std", 0.05)
-        if b is not None and stats is None:
-            ok = False
-        distribution[key] = {"ok": ok, "baseline": b, "current": stats, "fed_a_noisy_input": True,
-                               "samples": len(samples)}
     extra = sorted({f for (f, _s) in cur} - {f for (f, _s) in base})
     equivalent = not mismatched and not missing and all(d["ok"] for d in distribution.values())
     return {"equivalent": equivalent, "checked_values": checked,
             "mismatched_fields": {f: {"samples": len(v), "examples": v[:3]} for f, v in mismatched.items()},
-            "nondeterministic_fields": distribution, "missing": missing[:20],
-            "new_fields": extra[:20]}
+            "nondeterministic_fields": distribution, "fed_a_noisy_input": fed_noise,
+            "missing": missing[:20], "new_fields": extra[:20]}
 
 
 # --------------------------------------------------------------------------- #
@@ -2144,6 +2254,7 @@ def worker_snapshot(plan, result):
                 with working_dir(integ.root), captured_stdout():
                     out = integ.loader.run_visualizer(name, np.array([r[0]]), integ.states[state], tensors)
                 snap.put("visualizer", name, i, out)
+    snap.reads = snapshot_reads(handlers, feed)
     snap.save(plan["snapshot_dir"])
     result["samples"] = len(snap.samples)
     result["unsupported"] = unsupported
@@ -2294,10 +2405,22 @@ def _container_lengths(root):
     return out
 
 
+def _cached_methods(space):
+    """(attribute path, cache wrapper) of the lru_cache-decorated methods of the classes a
+    namespace defines: their cache sits in the class, which the namespace walk does not enter."""
+    out = []
+    for k, cls in list(space.items()):
+        if isinstance(cls, type) and cls.__module__ == space.get("__name__"):
+            for a, v in list(vars(cls).items()):
+                if callable(getattr(v, "cache_info", None)) and callable(getattr(v, "cache_clear", None)):
+                    out.append(("%s.%s" % (k, a), v))
+    return out
+
+
 def _lru_caches(root):
     out = {}
     for mname, space in user_namespaces(root):
-        for k, v in list(space.items()):
+        for k, v in list(space.items()) + _cached_methods(space):
             info = getattr(v, "cache_info", None)
             fn = getattr(v, "__wrapped__", None)
             code = getattr(fn, "__code__", None)
@@ -2766,6 +2889,11 @@ def worker_memory(plan, result):
             b = census.size(v, path)
             if b >= 2 ** 20:
                 holders.append({"path": path, "bytes": b})
+        for k, v in _cached_methods(space):
+            path = "%s.%s" % (mname, k)
+            b = census.size(v, path)
+            if b >= 2 ** 20:
+                holders.append({"path": path, "bytes": b})
     holders.sort(key=lambda h: -h["bytes"])
 
     findings = list(census.findings)
@@ -2936,8 +3064,8 @@ def import_costs(python, packages, keep=(), limit=6):
     interpreter that first imports `keep` — the packages the integration's code runs anyway — so
     a dependency other code keeps loaded (torch under torchvision) is not counted.
 
-    Candidates that load each other (ultralytics loads pandas and matplotlib) only pay off when
-    changed together: they are grouped, and each group of two or more is measured as one.
+    Candidates that load each other (ultralytics loads pandas and matplotlib), or load the same
+    third-party library that nothing kept loads, only pay off when changed together: they are grouped, and each group of two or more is measured as one.
     Returns {"packages": {name: {"mb", "seconds", "loads"}}, "groups": [{"packages", "mb", "seconds"}]}."""
     packages = list(packages)[:limit]
     keep = [k for k in keep if k not in packages]
@@ -2954,6 +3082,16 @@ def import_costs(python, packages, keep=(), limit=6):
     for p in packages:
         for q in per[p]["loads"]:
             if q in parent:
+                parent[find(q)] = find(p)
+    # candidates that load the same third-party library (one nothing kept loads anyway) free it
+    # only together; shared standard-library modules are small and don't count
+    stdlib = set(getattr(sys, "stdlib_module_names", ())) | set(sys.builtin_module_names)
+
+    def third_party(names):
+        return {n for n in names if not n.startswith("_") and n not in stdlib and n not in keep}
+    for i, p in enumerate(packages):
+        for q in packages[i + 1:]:
+            if third_party(per[p]["loads"]) & third_party(per[q]["loads"]):
                 parent[find(q)] = find(p)
     members = {}
     for p in packages:
@@ -3354,15 +3492,30 @@ def _field_handler(field):
     return parts[1] if len(parts) > 1 else parts[0]
 
 
-def _correctness_refusal(eq, changed, gain, min_gain, mem_drop, mem_needed, fields):
+# A correctness fix may not also be a speed or memory change. Fixed limits, above the timing
+# noise of two runs of unchanged code (up to ~9% seen), so --min-gain cannot move them.
+CORRECTNESS_MAX_CODE_GAIN = 0.15
+MODEL_TIME_NOISE = 0.10                   # on top of the runtime tolerance, before warning
+CORRECTNESS_MAX_MEMORY_DROP = 0.10        # of the footprint, and at least 128 MB
+
+
+def _correctness_refusal(eq, changed, gain, mem_drop, mem_ref, fields, regression=None,
+                         accept_regression=False, setup_warning=None):
     """Why `--correctness-fix` may not accept this run, or None. It keeps a bug fix, never a
-    speed or memory change that also changes outputs: such a change must land alone."""
+    speed or memory change that also changes outputs (such a change must land alone), and never
+    a slowdown or memory growth unless the agent says it is the fix's accepted cost."""
     if eq.get("error") or eq.get("missing"):
         return "the equivalence check is incomplete (%s): re-run `tl_perf profile`" % (
             eq.get("error") or "missing: %s" % ", ".join(eq["missing"][:3]))
+    if setup_warning:
+        return setup_warning
+    if regression and not accept_regression:
+        return ("%s: if that is the fix's unavoidable cost, re-run with --accept-regression and say so "
+                "in the reason" % regression)
     if eq.get("equivalent"):
         return None
-    if gain >= min_gain or (mem_needed and mem_drop >= mem_needed):
+    if gain >= CORRECTNESS_MAX_CODE_GAIN or \
+            mem_drop >= max(0.125, CORRECTNESS_MAX_MEMORY_DROP * (mem_ref or 0.0)):
         return ("the outputs changed AND the run got faster or smaller: land the fix alone first, "
                 "then measure the speed or memory change separately")
     if not fields:
@@ -3411,7 +3564,11 @@ def cmd_compare(args):
     base_snap = load_snapshot(os.path.join(eq_dir, "snapshot"))
     cur_snap = load_snapshot(os.path.join(cur_dir, "snapshot"))
     nondet = _read_json(os.path.join(base_dir, "determinism.json")) or {}
-    eq = compare_snapshots(base_snap, cur_snap, nondet, args.rtol, args.atol) \
+    if os.path.realpath(eq_dir) != os.path.realpath(base_dir) and nondet and base_snap is not None:
+        nondet = recentred(nondet, base_snap)     # same noise, around the fixed outputs
+    reads = load_snapshot_reads(os.path.join(eq_dir, "snapshot")) or \
+        load_snapshot_reads(os.path.join(cur_dir, "snapshot"))
+    eq = compare_snapshots(base_snap, cur_snap, nondet, args.rtol, args.atol, reads) \
         if base_snap is not None and cur_snap is not None else \
         {"equivalent": False, "error": "snapshot missing"}
     eq_p = _read_json(os.path.join(eq_dir, "profile.json")) or base_p
@@ -3466,6 +3623,20 @@ def cmd_compare(args):
         load_warning = ("the two runs were taken under different machine load (%.1f vs %.1f); "
                         "re-measure before trusting the gain" % tuple(loads))
 
+    regression = None
+    if args.objective == "memory" and runtime_change > tolerance:
+        regression = "integration code got %.1f%% slower (tolerance %.0f%%)" % (100 * runtime_change, 100 * tolerance)
+    elif args.objective != "memory" and mem_increase > max_mem_increase and (c_mem - r_mem) > 0.0625:
+        regression = "memory grew %.1f%% (allowed %.0f%%)" % (100 * mem_increase, 100 * max_mem_increase)
+    # The model is not gated (lossless fixes don't change it), but a model that got clearly
+    # slower means something around it changed: say so.
+    r_model, c_model = model_total(ref_p, rc), model_total(cur_p, cc)
+    model_warning = None
+    if r_model and (c_model - r_model) / r_model > tolerance + MODEL_TIME_NOISE:
+        model_warning = ("model inference got %.0f%% slower (%.1f s -> %.1f s): not gated, but check what "
+                         "changed around the model (input dtype or shape, session options, threads)" % (
+                             100 * (c_model - r_model) / r_model, r_model, c_model))
+
     if not eq.get("equivalent"):
         code = EXIT_NOT_EQUIVALENT
     elif args.objective == "memory":
@@ -3488,12 +3659,13 @@ def cmd_compare(args):
         # changes outputs is listed apart in the report for a person to check.
         changed = sorted((eq.get("mismatched_fields") or {}).keys()) + \
             sorted(f for f, d in (eq.get("nondeterministic_fields") or {}).items() if not d.get("ok"))
-        refuse = _correctness_refusal(eq, changed, gain, args.min_gain, mem_drop, mem_needed, args.fields)
+        refuse = _correctness_refusal(eq, changed, gain, mem_drop, r_mem, args.fields, regression,
+                                      args.accept_regression, f16_warning)
         if refuse:
             print("tl_perf compare --correctness-fix: not accepted: %s" % refuse, file=sys.stderr)
             return EXIT_BLOCKER
         correctness = {"run": cur_dir, "reason": args.correctness_fix.strip(),
-                       "verdict_without_it": code,
+                       "verdict_without_it": code, "accepted_regression": regression,
                        "outputs_changed": not eq.get("equivalent"),
                        "changed_fields": changed, "declared_fields": args.fields,
                        "code_change": -gain, "memory_change": mem_increase,
@@ -3515,6 +3687,7 @@ def cmd_compare(args):
                           "note": "model inference on this machine; not part of the runtime gate"},
         "float16_simulation": cur_p.get("float16_simulation"),
         "float16_warning": f16_warning,
+        "model_warning": model_warning,
         "correctness_fix": correctness,
         "objective": args.objective,
         "memory_status": status,
@@ -3557,6 +3730,9 @@ def cmd_compare(args):
         print("    %s: %s (nondeterministic; distribution check mean %.4g->%.4g, std %.4g->%.4g)" % (
             "ok" if info["ok"] else "SHIFTED", field, b.get("mean", 0), c.get("mean", 0),
             b.get("std", 0), c.get("std", 0)))
+    for field, info in (eq.get("fed_a_noisy_input") or {}).items():
+        print("    %s: compared per sample within the baseline's run-to-run difference (x3, %.3g) on %d "
+              "samples (it reads a nondeterministic input)" % (field, info["tolerance"], info["samples"]))
     for m in eq.get("missing") or []:
         print("    missing: %s" % m)
     print("  %-12s %12s %12s %12s" % ("per sample", "baseline", "reference", "current"))
@@ -3580,6 +3756,8 @@ def cmd_compare(args):
         print("  warning: %s" % load_warning)
     if f16_warning:
         print("  warning: %s" % f16_warning)
+    if model_warning:
+        print("  warning: %s" % model_warning)
     if report["code_changed_since_profile"]:
         print("  warning: the code changed after this profile (%s); the saved code is the profiled one"
               % ", ".join(report["code_changed_since_profile"]))
@@ -4630,18 +4808,29 @@ def _model_time_line(ctx):
                 fmt_ms(costs["inference"]), dev, model_total(cur, costs), total))
 
 
+_VERDICT_WORDS = {0: "accepted", 8: "outputs changed", 9: "no gain", 10: "memory grew", 12: "slower"}
+
+
 def _correctness_section(ctx):
-    """Correctness fixes accepted with `compare --correctness-fix` that changed outputs: a
-    person checks them — compare could not prove them right."""
-    changed = [c for c in ctx.get("correctness") or [] if c.get("outputs_changed")]
-    if not changed:
+    """Every change accepted with `compare --correctness-fix`, with what compare would have said
+    without it. A person checks those that changed outputs — compare could not prove them right."""
+    fixes = ctx.get("correctness") or []
+    if not fixes:
         return []
-    return ["### Correctness fixes that changed outputs — please check", "",
-            "Kept because they fix a bug, not because they are faster; their outputs differ from the original "
-            "code's, so check them before you merge.", "",
-            _md_table(["run", "why", "outputs that changed"],
-                      [["`%s`" % os.path.basename(os.path.normpath(c["run"])), c.get("reason", ""),
-                        ", ".join(c.get("changed_fields") or []) or "-"] for c in changed]), ""]
+    changed = any(c.get("outputs_changed") for c in fixes)
+    rows = []
+    for c in fixes:
+        v = c.get("verdict_without_it")
+        verdict = "%s (exit %s)" % (_VERDICT_WORDS.get(v, "exit"), v) if v is not None else "-"
+        if c.get("accepted_regression"):
+            verdict += "; accepted cost: %s" % c["accepted_regression"]
+        rows.append(["`%s`" % os.path.basename(os.path.normpath(c["run"])), c.get("reason", ""), verdict,
+                     ", ".join(c.get("changed_fields") or []) or "none"])
+    title = "### Correctness fixes" + (" — please check those that changed outputs" if changed else "")
+    return [title, "",
+            "Kept because they fix a bug, not because they are faster. Those that changed outputs differ "
+            "from the original code's: check them before you merge.", "",
+            _md_table(["run", "why", "verdict without it", "outputs that changed"], rows), ""]
 
 
 def _part1(doc, ctx, priority):
@@ -4875,6 +5064,9 @@ def build_parser():
     p.add_argument("--fields", default=None, metavar="HANDLERS",
                    help="with --correctness-fix: the outputs the fix is meant to change (handler names or "
                         "snapshot fields, comma-separated); required when outputs change")
+    p.add_argument("--accept-regression", action="store_true",
+                   help="with --correctness-fix: accept the fix although the code got slower or its memory "
+                        "grew beyond the gate (its unavoidable cost; say so in the reason)")
     p.set_defaults(func=cmd_compare)
 
     p = sub.add_parser("restore", parents=[common],

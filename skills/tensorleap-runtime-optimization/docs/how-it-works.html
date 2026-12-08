@@ -501,7 +501,7 @@ svg .good { fill: var(--good); } svg .crit { fill: var(--crit); }
   <h3 id="equivalence">What “lossless” means</h3>
   <ul>
     <li><b>Bit-identical by default</b>, for every input, ground truth, metadata value, prediction, metric, loss and visualizer output on the snapshot samples. A tolerance is allowed only with a stated reason, such as a reordered float sum, and goes into the report.</li>
-    <li><b>Nondeterministic outputs</b> are checked by distribution and reported. Seeding them changes behavior, so it is your decision.</li>
+    <li><b>Nondeterministic outputs</b> are checked by distribution and reported. Seeding them changes behavior, so it is your decision. A metric, loss or visualizer that reads one is still compared sample by sample, within 3x the difference seen between two runs of the original code.</li>
     <li><b>Only exercised code is verified.</b> Branches the snapshot samples never run are listed as coverage caveats.</li>
     <li><b>No claim of equivalence is trusted</b>, whether a commit message or “it should be the same”. Only <code>compare</code> decides.</li>
   </ul>

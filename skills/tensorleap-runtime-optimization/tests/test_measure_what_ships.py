@@ -72,13 +72,13 @@ class CorrectnessFixTest(unittest.TestCase):
         self.profile()
         self.profile(SYNTH_ALTER="1")
         self.assertEqual(self.synth.run("compare", "--correctness-fix", " ").returncode, tl_perf.EXIT_BLOCKER)
-        proc = self.synth.run("compare", "--correctness-fix", "metadata was off by one", "--min-gain", "0.5")
+        proc = self.synth.run("compare", "--correctness-fix", "metadata was off by one")
         self.assertEqual(proc.returncode, tl_perf.EXIT_BLOCKER, proc.stdout + proc.stderr)
         self.assertIn("--fields", proc.stderr)                       # changed outputs must be declared
-        proc = self.synth.run("compare", "--correctness-fix", "metadata was off by one", "--fields", "mean_value", "--min-gain", "0.5")
+        proc = self.synth.run("compare", "--correctness-fix", "metadata was off by one", "--fields", "mean_value")
         self.assertEqual(proc.returncode, tl_perf.EXIT_BLOCKER, proc.stdout + proc.stderr)
         self.assertIn("beyond the declared", proc.stderr)
-        proc = self.synth.run("compare", "--correctness-fix", "metadata was off by one", "--fields", "scan_position", "--min-gain", "0.5")
+        proc = self.synth.run("compare", "--correctness-fix", "metadata was off by one", "--fields", "scan_position")
         self.assertEqual(proc.returncode, tl_perf.EXIT_OK, proc.stdout + proc.stderr)
         self.assertIn("CORRECTNESS FIX", proc.stdout)
         fixes = self.synth.result("correctness.json")
@@ -139,16 +139,83 @@ class DownstreamOfNoiseTest(unittest.TestCase):
               ("loss|mse|value", "a"): 0.5, ("loss|mse|value", "b"): 0.7}
         r2 = dict(r1)
         r2[("input|x|value", "a")] = 1.01           # sample "a" is noisy upstream
+        r2[("loss|mse|value", "a")] = 0.5005        # and so is the loss on it
         nondet = tl_perf.determinism(r1, r2)
         cur = dict(r1)
         cur[("input|x|value", "a")] = 0.99
-        cur[("loss|mse|value", "a")] = 0.502          # float16 rounding let the noise through
+        cur[("loss|mse|value", "a")] = 0.501          # within 3x the baseline's own difference
         self.assertTrue(tl_perf.compare_snapshots(r1, cur, nondet, 0, 0)["equivalent"])
-        cur[("loss|mse|value", "a")] = 999.0          # but a real change on that sample is caught
+        cur[("loss|mse|value", "a")] = 0.503          # beyond it
         self.assertFalse(tl_perf.compare_snapshots(r1, cur, nondet, 0, 0)["equivalent"])
-        cur[("loss|mse|value", "a")] = 0.502
+        cur[("loss|mse|value", "a")] = 0.501
         cur[("loss|mse|value", "b")] = 0.8            # "b" has no upstream noise: still strict
         self.assertFalse(tl_perf.compare_snapshots(r1, cur, nondet, 0, 0)["equivalent"])
+
+
+class NoisyAugmentationTest(unittest.TestCase):
+    """Every sample's input is noisy (random augmentation): handlers are still compared per sample."""
+    N = 16
+
+    def setUp(self):
+        self.r1 = {}
+        for s in range(self.N):
+            self.r1[("input|aug|", s)] = np.array([float(s)], np.float32)
+            self.r1[("gt|y|", s)] = np.array([float(s % 3)], np.float32)
+            self.r1[("metric|gt_only|", s)] = np.array([1.0 + s], np.float32)
+            self.r1[("visualizer|v|", s)] = (np.arange(100, dtype=np.uint8) + s).astype(np.uint8)
+        r2 = dict(self.r1)
+        for s in range(self.N):
+            r2[("input|aug|", s)] = np.array([float(s) + 0.5], np.float32)
+        self.nondet = tl_perf.determinism(self.r1, r2)
+        self.reads = {"handlers": {"metric|gt_only": ["gt|y"], "visualizer|v": ["input|aug"]},
+                      "model_feed": ["input|aug"]}
+
+    def equivalent(self, cur, reads="given"):
+        return tl_perf.compare_snapshots(self.r1, cur, self.nondet, 0, 0,
+                                         self.reads if reads == "given" else None)["equivalent"]
+
+    def test_unchanged_outputs_are_equivalent(self):
+        self.assertTrue(self.equivalent(dict(self.r1)))
+        self.assertTrue(self.equivalent(dict(self.r1), reads=None))
+
+    def test_a_metric_on_clean_fields_shifted_by_1_5_percent(self):
+        cur = dict(self.r1)
+        for s in range(self.N):
+            cur[("metric|gt_only|", s)] = np.array([(1.0 + s) * 1.015], np.float32)
+        self.assertFalse(self.equivalent(cur))
+        self.assertFalse(self.equivalent(cur, reads=None))
+
+    def test_metric_values_permuted_across_samples(self):
+        cur = dict(self.r1)
+        for s in range(self.N):
+            cur[("metric|gt_only|", s)] = self.r1[("metric|gt_only|", (s + 1) % self.N)]
+        self.assertFalse(self.equivalent(cur))
+        self.assertFalse(self.equivalent(cur, reads=None))
+
+    def test_a_visualizer_image_shifted(self):
+        cur = dict(self.r1)
+        for s in range(self.N):
+            cur[("visualizer|v|", s)] = np.roll(self.r1[("visualizer|v|", s)], 7)
+        self.assertFalse(self.equivalent(cur))
+        self.assertFalse(self.equivalent(cur, reads=None))
+
+    def test_a_non_numeric_metric_on_a_noisy_sample_is_compared_exactly(self):
+        r1 = {("input|x|", 0): np.array([1.0], np.float32), ("metric|m|a", 0): "cat"}
+        r2 = dict(r1)
+        r2[("input|x|", 0)] = np.array([1.1], np.float32)
+        nondet = tl_perf.determinism(r1, r2)
+        cur = dict(r1)
+        cur[("metric|m|a", 0)] = "dog"
+        self.assertFalse(tl_perf.compare_snapshots(r1, cur, nondet, 0, 0)["equivalent"])
+
+    def test_after_an_output_changing_fix_the_noise_band_is_recentred(self):
+        r1 = {("prediction|0|", s): np.array([1.0 + s], np.float32) for s in range(self.N)}
+        r2 = {k: v + np.float32(0.001) for k, v in r1.items()}
+        nondet = tl_perf.determinism(r1, r2)
+        fix = {k: v * 2 for k, v in r1.items()}           # the fix doubles the (noisy) prediction
+        nxt = {k: v + np.float32(0.0005) for k, v in fix.items()}
+        self.assertFalse(tl_perf.compare_snapshots(fix, nxt, nondet, 0, 0)["equivalent"])
+        self.assertTrue(tl_perf.compare_snapshots(fix, nxt, tl_perf.recentred(nondet, fix), 0, 0)["equivalent"])
 
 
 class ImportCostTest(unittest.TestCase):
@@ -179,6 +246,33 @@ class ImportCostTest(unittest.TestCase):
         self.assertIn("tv", targets)
         self.assertNotIn("pd", targets)
 
+    def test_libraries_that_load_the_same_library_are_one_candidate(self):
+        probes = {("a",): (50.0, 0.3, ["a", "scipy"]), ("b",): (50.0, 0.3, ["b", "scipy"]),
+                  ("a", "b"): (90.0, 0.5, ["a", "b", "scipy"])}
+        saved = tl_perf._import_probe
+        tl_perf._import_probe = lambda _python, packages, keep: probes[tuple(packages)]
+        try:
+            grouped = tl_perf.import_costs("python", ["a", "b"], keep=[])
+            kept = tl_perf.import_costs("python", ["a", "b"], keep=["scipy"])
+        finally:
+            tl_perf._import_probe = saved
+        self.assertEqual([g["packages"] for g in grouped["groups"]], [["a", "b"]])
+        self.assertEqual(kept["groups"], [])          # scipy stays loaded anyway: each frees its own
+
+    def test_census_counts_a_method_cache(self):
+        class Loader(object):
+            @functools.lru_cache(maxsize=None)
+            def load(self, i):
+                return np.zeros(2 ** 20, np.float64) + i
+        Loader.__module__ = "user_mod"
+        loader = Loader()
+        for i in range(3):
+            loader.load(i)
+        space = {"__name__": "user_mod", "Loader": Loader}
+        found = dict(tl_perf._cached_methods(space))
+        self.assertIn("Loader.load", found)
+        self.assertGreater(tl_perf.Census().size(found["Loader.load"], "user_mod.Loader.load"), 3 * 8 * 2 ** 20)
+
     def test_census_counts_an_unbounded_cache(self):
         @functools.cache
         def load(i):
@@ -189,11 +283,26 @@ class ImportCostTest(unittest.TestCase):
 
     def test_a_lossy_speed_change_is_not_a_correctness_fix(self):
         eq = {"equivalent": False, "mismatched_fields": {"metric|m|value": {}}}
-        why = tl_perf._correctness_refusal(eq, ["metric|m|value"], 0.2, 0.05, 0.0, 0.0625, "m")
-        self.assertIn("land the fix alone", why)
-        self.assertIsNone(tl_perf._correctness_refusal(eq, ["metric|m|value"], 0.0, 0.05, 0.0, 0.0625, "m"))
-        self.assertIn("incomplete", tl_perf._correctness_refusal(
-            {"equivalent": False, "error": "snapshot missing"}, [], 0.0, 0.05, 0.0, 0.0625, "m"))
+        refusal = tl_perf._correctness_refusal
+        self.assertIn("land the fix alone", refusal(eq, ["metric|m|value"], 0.2, 0.0, 1.0, "m"))
+        self.assertIn("land the fix alone", refusal(eq, ["metric|m|value"], 0.0, 0.3, 1.0, "m"))
+        self.assertIsNone(refusal(eq, ["metric|m|value"], 0.05, 0.0, 1.0, "m"))   # timing noise
+        self.assertIn("incomplete", refusal({"equivalent": False, "error": "snapshot missing"}, [], 0.0, 0.0, 1.0, "m"))
+        self.assertEqual(refusal(eq, [], 0.0, 0.0, 1.0, "m", setup_warning="float16 differs"), "float16 differs")
+
+    def test_a_correctness_fix_may_not_hide_a_regression(self):
+        ok = {"equivalent": True}
+        refusal = tl_perf._correctness_refusal
+        self.assertIn("--accept-regression", refusal(ok, [], 0.0, 0.0, 1.0, None, "memory grew 30%"))
+        self.assertIsNone(refusal(ok, [], 0.0, 0.0, 1.0, None, "memory grew 30%", accept_regression=True))
+        self.assertIsNone(refusal(ok, [], 0.0, 0.0, 1.0, None))
+
+    def test_the_report_lists_every_correctness_fix(self):
+        ctx = {"correctness": [{"run": "/x/run003", "reason": "off by one", "verdict_without_it": 9,
+                                "outputs_changed": False, "changed_fields": []}]}
+        section = "\n".join(tl_perf._correctness_section(ctx))
+        self.assertIn("off by one", section)
+        self.assertIn("no gain (exit 9)", section)
 
     def test_census_counts_what_an_lru_cache_holds(self):
         @functools.lru_cache(maxsize=8)

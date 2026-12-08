@@ -392,8 +392,12 @@ kept at a runtime cost, a runtime fix rejected because it grew memory — for th
             the outputs it is meant to change: `--fields <handler>[,<handler>]`; any other
             changed output refuses it. The report lists it for a person to check, and
             later changes are compared with its outputs. It refuses a run whose outputs
-            changed AND that got faster or smaller: land the fix alone, then measure the
-            speed change on its own. Never use it to keep a speed or memory change.
+            changed AND that got faster or smaller (fixed limits: code time 15%, memory
+            10%): land the fix alone, then measure the speed change on its own. It also
+            refuses a fix whose memory grew (exit 10) or that got slower under the memory
+            objective (exit 12) unless you add `--accept-regression` and name that cost in
+            the reason, and a run whose float16 setting or profile format differs from the
+            baseline's. Never use it to keep a speed or memory change.
 
 STOP when no candidate is worth it, or every worth-it candidate had 3 attempts without a
 kept fix. After every kept fix the ranking changes — the next limit is often something
@@ -769,7 +773,10 @@ GREEN) — and stops.
   (`compare --rtol/--atol`) is allowed only with a stated reason (e.g. a reordered float
   sum) and goes into the report.
 - **Nondeterministic outputs** (differ between two runs of unchanged code) are checked by
-  distribution; report them — seeding them is a behavior change for the user to decide.
+  distribution; report them — seeding them is a behavior change for the user to decide. A
+  metric, loss or visualizer that reads a nondeterministic input, ground truth or prediction
+  is still compared sample by sample, within 3x its own largest difference between the two
+  baseline runs.
 - **Only exercised code is verified.** Branches the snapshot samples never execute are not
   covered — list them under `coverage_caveats`.
 - **Never trust a claim of equivalence** — a commit message, a comment, "it should be the
