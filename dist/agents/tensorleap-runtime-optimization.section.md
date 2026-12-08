@@ -155,7 +155,7 @@ poetry run python .tensorleap/scripts/tl_perf.py <subcommand> [options]
 | 5 | `fit`: predicted not to fit even at the smallest batch | report it as a blocker with the numbers; look for memory candidates first |
 | 6 | the model can't be loaded standalone | check `@tensorleap_load_model` loads a local `.onnx`/`.h5`; fix, re-run |
 | 7 | a profiling pass failed | read `runs/NNN/worker-*.log`; usually a component raising on some sample — fix the integration bug (it would fail on the platform too), re-run |
-| 8 | `compare`: outputs **not equivalent** | revert the change (see Phase 4) — unless it is a correctness fix whose new outputs are the right ones: `--correctness-fix` |
+| 8 | `compare`: outputs **not equivalent** | revert the change (see Phase 4) — unless it is a correctness fix whose new outputs are the right ones: `--correctness-fix`. If the only mismatches are a few samples of a handler listed under "reads a nondeterministic input", it may be noise: re-run `profile` and `compare` once before reverting |
 | 9 | `compare`: equivalent but **no meaningful gain** over the last accepted run (integration-code time < 5%; memory objective: footprint drop < max(5%, 64 MB)) | revert, unless the change is a prerequisite for the next one, or a correctness fix (`--correctness-fix`) |
 | 10 | `compare` (runtime objective): the user-code footprint grew (> 10%, or > 5% when memory is AMBER/RED) | revert, or shrink the cache and re-measure |
 | 11 | `report`: invalid `report.json` | fix the listed fields, re-run |
@@ -772,10 +772,12 @@ GREEN) — and stops.
 - **Nondeterministic outputs** (differ between two runs of unchanged code) are checked by
   distribution; report them — seeding them is a behavior change for the user to decide. A
   metric, loss or visualizer that reads a nondeterministic input, ground truth or prediction
-  is also compared sample by sample: each value within 3x that sample's difference between
-  the two baseline runs (exact where they agreed), and no more samples beyond that than
-  differed in the baseline. After an output-changing correctness fix, compare measures the
-  fixed run's own noise the same way.
+  is also compared sample by sample (compare lists it under "reads a nondeterministic
+  input"): each value within 3x the larger of that sample's difference between the two
+  baseline runs and the field's typical difference (its 90th percentile); a few samples
+  more (twice the baseline's outliers, plus 3) may go beyond that, within 3x the field's
+  largest baseline difference. After an output-changing correctness fix, compare measures
+  the fixed run's own noise the same way.
 - **Only exercised code is verified.** Branches the snapshot samples never execute are not
   covered — list them under `coverage_caveats`.
 - **Never trust a claim of equivalence** — a commit message, a comment, "it should be the

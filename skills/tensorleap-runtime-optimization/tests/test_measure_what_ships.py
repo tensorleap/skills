@@ -308,6 +308,60 @@ class PerSampleNoiseTest(unittest.TestCase):
         self.assertTrue(tl_perf.compare_snapshots(b1, run(), nondet, 0, 0, None)["equivalent"])
 
 
+class RealisticNoiseTest(unittest.TestCase):
+    """GPU-like prediction noise read through float16 storage: a loss changes only where the noise
+    crosses a float16 rounding step. Unchanged code must pass; a lossy change must not."""
+    N, C = 200, 10
+
+    def snapshot(self, rng, noise):
+        r = {}
+        for s in range(self.N):
+            z = self.logits[s] + rng.normal(scale=noise, size=self.C).astype(np.float32)
+            p = (np.exp(z) / np.exp(z).sum()).astype(np.float32)
+            r[("input|image|value", s)] = np.zeros(4, np.float32)
+            r[("gt|label|value", s)] = np.array([self.gt[s]])
+            r[("prediction|0|value", s)] = p
+            r[("loss|ce|value", s)] = np.array([-np.log(p.astype(np.float16)[self.gt[s]].astype(np.float32))],
+                                               np.float32)
+        return r
+
+    def setUp(self):
+        rng = np.random.default_rng(0)
+        self.logits = rng.normal(size=(self.N, self.C)).astype(np.float32)
+        self.gt = rng.integers(0, self.C, self.N)
+        self.reads = {"handlers": {"loss|ce": ["prediction|0", "gt|label"]}, "model_feed": ["input|image"]}
+
+    def test_unchanged_code_is_rarely_rejected(self):
+        for noise in (1e-7, 1e-6, 1e-5):
+            rejected = 0
+            for t in range(40):
+                rng = np.random.default_rng(1000 + t)
+                b1, b2, b3 = (self.snapshot(rng, noise) for _ in range(3))
+                eq = tl_perf.compare_snapshots(b1, b3, tl_perf.determinism(b1, b2), 0, 0, self.reads)
+                rejected += not eq["equivalent"]
+            self.assertLessEqual(rejected, 2, "noise %g: %d/40 unchanged runs rejected" % (noise, rejected))
+
+    def test_one_large_baseline_flip_does_not_open_a_densely_noisy_field(self):
+        rng = np.random.default_rng(0)
+        loss = rng.uniform(0.5, 1.5, self.N).astype(np.float32)
+        pred = rng.uniform(0, 1, (self.N, 8)).astype(np.float32)
+        reads = {"handlers": {"loss|det": ["prediction|0"]}, "model_feed": ["input|image"]}
+
+        def snap(loss_v, pred_v):
+            r = {}
+            for s in range(self.N):
+                r[("input|image|value", s)] = np.zeros(2, np.float32)
+                r[("prediction|0|value", s)] = pred_v[s]
+                r[("loss|det|value", s)] = np.array([loss_v[s]], np.float32)
+            return r
+        b1 = snap(loss, pred)
+        repeat = loss + rng.normal(scale=1e-3, size=self.N).astype(np.float32)
+        repeat[17] += 0.4                              # one match flipped in the baseline repeat
+        nondet = tl_perf.determinism(b1, snap(repeat, pred + rng.normal(scale=1e-4, size=pred.shape).astype(np.float32)))
+        lossy = snap(loss * 1.015, pred * 1.003)       # 1.5% higher loss on every sample
+        self.assertFalse(tl_perf.compare_snapshots(b1, lossy, nondet, 0, 0, reads)["equivalent"])
+
+
 class ImportCostTest(unittest.TestCase):
     def test_libraries_that_load_each_other_are_one_candidate(self):
         probes = {("ultra",): (235.0, 1.2, ["ultra", "pd", "mpl"]), ("pd",): (40.0, 0.3, ["pd"]),

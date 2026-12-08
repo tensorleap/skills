@@ -1759,14 +1759,16 @@ def compare_snapshots(base, cur, nondet, rtol, atol, reads=None):
       std must stay within the baseline's band (the distribution check);
     - a metric, loss or visualizer that reads a nondeterministic input, ground truth or
       prediction (a prediction counts when a nondeterministic input feeds the model): also
-      compared sample by sample. Each sample may differ by 3x its own difference between the
-      two baseline runs (plus one float16 step when that is not 0); at most as many samples as
-      differed in the baseline may go beyond that, each within 3x the field's largest
-      baseline difference. A sample that did not differ in the baseline must match exactly.
-      Non-numeric values: exact.
+      compared sample by sample. Each sample may differ by 3x the larger of its own
+      difference between the two baseline runs and the field's typical difference (the 90th
+      percentile over its samples), plus one float16 step when that is not 0. Beyond that,
+      2x the number of baseline outliers (samples above the typical difference) + 3 samples
+      may still differ, each within 3x the field's largest baseline difference (where the
+      baseline runs agreed everywhere: by at most one float16 step). Non-numeric: exact.
     `reads` (from the snapshot) says which handler reads what; without it every metric, loss
     and visualizer counts as reading every noisy field. A determinism record from an older
     tl_perf (no per-sample differences) keeps the distribution check alone for its fields."""
+    import numpy as np
     mismatched, distribution, missing, checked = {}, {}, [], 0
     noisy = {}          # source prefix -> samples where it differed between the baseline runs
     for f, info in nondet.items():
@@ -1810,14 +1812,22 @@ def compare_snapshots(base, cur, nondet, rtol, atol, reads=None):
         prefix = "|".join(field.split("|")[:2])
         legacy = field in nondet and not recorded(nondet[field])
         if sample in downstream.get(prefix, ()) and not legacy:
-            info = fed_noise.setdefault(field, {
-                "samples": 0, "beyond_own": 0,
-                "allowed_beyond": len((nondet.get(field) or {}).get("samples") or ()),
-                "field_max": (nondet.get(field) or {}).get("max_abs_diff") or 0.0})
+            if field not in fed_noise:
+                # the field's typical noise: the 90th percentile of its per-sample baseline
+                # differences, robust to a few large flips (a match that flipped, a box that
+                # crossed the threshold); those few are the allowance beyond it
+                d = sorted(own.get(field, {}).get(x, 0.0) for x in downstream[prefix])
+                typical = float(np.quantile(d, 0.9)) if d else 0.0
+                outliers = sum(1 for v in d if v > typical)
+                fed_noise[field] = {"samples": 0, "beyond_own": 0, "typical": typical,
+                                    "allowed_beyond": 2 * outliers + 3,
+                                    "field_max": (nondet.get(field) or {}).get("max_abs_diff") or 0.0}
+            info = fed_noise[field]
             info["samples"] += 1
-            ok, detail = _within_tolerance(bv, cur[key], max(3.0 * own.get(field, {}).get(sample, 0.0), atol))
-            if not ok and info["field_max"] > 0:
-                wide, _ = _within_tolerance(bv, cur[key], 3.0 * info["field_max"])
+            sample_tol = 3.0 * max(own.get(field, {}).get(sample, 0.0), info["typical"])
+            ok, detail = _within_tolerance(bv, cur[key], max(sample_tol, atol))
+            if not ok:
+                wide, _ = _within_tolerance(bv, cur[key], max(3.0 * info["field_max"], 1e-30))
                 if wide:
                     info["beyond_own"] += 1
                     ok = info["beyond_own"] <= info["allowed_beyond"]
@@ -3790,9 +3800,9 @@ def cmd_compare(args):
             "ok" if info["ok"] else "SHIFTED", field, b.get("mean", 0), c.get("mean", 0),
             b.get("std", 0), c.get("std", 0)))
     for field, info in (eq.get("fed_a_noisy_input") or {}).items():
-        print("    %s: reads a nondeterministic input: %d samples compared within 3x their own baseline "
-              "difference (%d beyond it, %d allowed)" % (field, info["samples"], info["beyond_own"],
-                                                         info["allowed_beyond"]))
+        print("    %s: reads a nondeterministic input: %d samples compared within 3x their own or the "
+              "field's typical baseline difference (%d beyond it, %d allowed)" % (
+                  field, info["samples"], info["beyond_own"], info["allowed_beyond"]))
     for m in eq.get("missing") or []:
         print("    missing: %s" % m)
     print("  %-12s %12s %12s %12s" % ("per sample", "baseline", "reference", "current"))
