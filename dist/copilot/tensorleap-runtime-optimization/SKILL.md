@@ -212,12 +212,13 @@ Memory options: `profile --memory-samples N` (samples per state in the memory pa
    them they have 5 minutes to sign in, and wait for that command until it prints
    `Saved credentials`.
    Exit 6 → ask whether the server is remote (port-forward) or must be started, when you
-   reach Phase 6. Exit 7 (local server) → the host disk is 85% full or more, or
+   reach Phase 6. Exit 14 (local server) → the server's disk is 85% full or more, or
    Elasticsearch is red: Elasticsearch stops writing at 90% disk, and an evaluation then
    hangs in Data Loader Preparation without an error. Ask the user to free disk space and
    re-run the check before Phase 6; if Elasticsearch stays red, point them to the
-   `tensorleap-troubleshoot` skill. The disk checked is the server's data directory, found
-   the way `leap` finds it. Only if the user says these checks are wrong for their setup,
+   `tensorleap-troubleshoot` skill. Unattended: skip the push and report the result as not
+   server-validated, with the reason. The disk checked is Elasticsearch's, asked of its pod,
+   else the server's data directory, found the way `leap` finds it. Only if the user says these checks are wrong for their setup,
    re-run with `TL_SKIP_LOCAL_CHECKS=1`.
 
 **GATE:** `preflight` exits 0 (or 4 with the CPU-floor caveat noted).
@@ -566,7 +567,8 @@ at least as well, so don't go below it.
      ```
      (and `paths = [paths[i] for i in keep]` for each parallel list);
    - grouped response (e.g. a list of sequences): whole groups, taken in a seeded random
-     order until about 50 samples, then put back in their original order:
+     order until about 50 samples, then put back in their original order; a group that
+     alone holds more than 50 samples is cut to its first 50:
      ```python
      from random import Random as _SmokeRandom  # smoke-validation cap: not for merge
      keep, n = [], 0
@@ -576,11 +578,21 @@ at least as well, so don't go below it.
          keep.append(i)
          n += len(groups[i])
      keep.sort()
-     groups = [groups[i] for i in keep]
+     groups = [groups[i][:50] for i in keep]
      ```
      and apply the same `keep` to every list parallel to `groups`. When the groups are a
-     dict, cap its keys: `keys = sorted(groups)`, pick positions in `keys` as above, then
-     `groups = {keys[i]: groups[keys[i]] for i in keep}`;
+     dict, pick its keys the same way:
+     ```python
+     from random import Random as _SmokeRandom  # smoke-validation cap: not for merge
+     keys = sorted(groups)
+     keep, n = [], 0
+     for i in _SmokeRandom(0).sample(range(len(keys)), len(keys)):
+         if n >= 50:
+             break
+         keep.append(i)
+         n += len(groups[keys[i]])
+     groups = {keys[i]: groups[keys[i]][:50] for i in sorted(keep)}
+     ```
    - `length=` form: the encoders read position `idx` of something in `data`; pick positions
      the same way and narrow what they read, e.g.
      `data["items"] = [data["items"][i] for i in keep]` and `length=len(keep)`. When `data`
@@ -634,7 +646,7 @@ at least as well, so don't go below it.
    background timer followed by ending your turn (an unattended session that ends its turn is
    over, and whatever it was waiting for is lost). One check per call, a few minutes at most:
    ```
-   for i in $(seq 1 18); do leap run info <push-job-id> > run.txt 2>&1; grep -qE "FINISHED|FAILED|STOPPED" run.txt && break; sleep 10; done; cat run.txt
+   for i in $(seq 1 18); do leap run info <push-job-id> > tensorleap/runtime-optimization/run.txt 2>&1; grep -qE "FINISHED|FAILED|STOPPED|TERMINATED" tensorleap/runtime-optimization/run.txt && break; sleep 10; done; cat tensorleap/runtime-optimization/run.txt
    ```
    and repeat the call until the status changes (if your assistant offers a wait-until tool,
    such as Monitor, use it with the same check). Like the watcher in step 8, this runs `leap`
@@ -646,8 +658,8 @@ at least as well, so don't go below it.
      case "$s" in *FINISHED*|*FAILED*|*STOPPED*|*TERMINATED*) echo "$s"; break;; esac
      sleep 300; done
    ```
-   This loop is the one place `leap` runs inside a larger command; under Codex, start it
-   escalated (outside the sandbox), since no `leap` rule can match it.
+   Like the polling loop in step 7, this runs `leap` inside a larger command; under Codex,
+   start it escalated (outside the sandbox), since no `leap` rule can match it.
    If the watcher dies, the evaluation is unaffected — relaunch the watcher, never re-push.
    **Push finished but no Evaluate exists** (older CLIs: the push process was killed
    between the push and the evaluate trigger): with the cap re-applied, re-push over the

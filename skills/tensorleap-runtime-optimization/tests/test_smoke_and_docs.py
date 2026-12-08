@@ -4,11 +4,13 @@ uncollected figures read as growth; and the report/skill_run command-line surfac
     python -m unittest discover -s tests -v
 """
 import importlib.util
+import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -96,6 +98,31 @@ class CommandLineTest(unittest.TestCase):
         proc = self.run_cli("report", "--visualized-samples", "1000")
         self.assertNotIn("unrecognized arguments", proc.stderr)
         self.assertEqual(proc.returncode, tl_perf.EXIT_BAD_REPORT)      # no report.json here
+
+    def test_visualized_samples_reach_the_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "report.json")
+            with open(src, "w") as fh:
+                json.dump({"summary": "x"}, fh)
+            seen = {}
+
+            def render(doc, _out):
+                seen.update(doc)
+                return "# r\n"
+            saved = (tl_perf.validate_report, tl_perf._perf_online, tl_perf.render_report, tl_perf._report_html)
+            tl_perf.validate_report = lambda doc: []
+            tl_perf._perf_online = lambda: SimpleNamespace(validate_online=lambda doc, out: [])
+            tl_perf.render_report = render
+            tl_perf._report_html = lambda: SimpleNamespace(write_html=lambda *a, **k: os.path.join(tmp, "r.html"))
+            try:
+                code = tl_perf.cmd_report(SimpleNamespace(root=tmp, out=tmp, input=src, visualized_samples=1000))
+            finally:
+                (tl_perf.validate_report, tl_perf._perf_online, tl_perf.render_report, tl_perf._report_html) = saved
+            with open(src) as fh:
+                stored = json.load(fh)
+        self.assertEqual(code, 0)
+        self.assertEqual(seen.get("visualized_samples"), 1000)
+        self.assertEqual(stored.get("visualized_samples"), 1000)
 
     def test_stopped_records_the_outcome(self):
         proc = self.run_cli("stopped", "--outcome", "integration_invalid")

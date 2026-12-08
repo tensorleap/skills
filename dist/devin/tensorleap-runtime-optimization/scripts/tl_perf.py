@@ -5009,6 +5009,8 @@ def cmd_report(args):
         for e in errors:
             print("  - %s" % e, file=sys.stderr)
         return EXIT_BAD_REPORT
+    if args.visualized_samples:
+        write_json(src, doc)          # the assumption travels with the report
     md = render_report(doc, out)
     html_mod = _report_html()
     path = os.path.join(out, "report.md")

@@ -72,7 +72,7 @@ class PerfPreflightTest(unittest.TestCase):
         home = os.path.join(self.tmp.name, "home")
         os.makedirs(home, exist_ok=True)
         env = dict(os.environ, TL_CLI=cli, TL_SKILL_NO_UPDATE="1", HOME=home,
-                   TL_PROFILE_D=os.path.join(self.tmp.name, "no-profile.sh"),
+                   _TL_PROFILE_D=os.path.join(self.tmp.name, "no-profile.sh"),
                    PATH=os.path.join(self.tmp.name, "bin") + os.pathsep + os.environ["PATH"])
         env.pop("TL_DATA_DIR", None)
         env.pop("TL_SKIP_LOCAL_CHECKS", None)
@@ -100,16 +100,16 @@ class PerfPreflightTest(unittest.TestCase):
                             "datasetvolumes:\n  - /data")
         self.assertEqual(self.run_gate(cli).returncode, 0)
 
-    def test_local_server_with_a_full_disk_exits_7(self):
+    def test_local_server_with_a_full_disk_exits_14(self):
         cli = self.stub_cli("API Url: http://localhost:4589/api/v2\nUser email: tester", "port: 4589")
         proc = self.run_gate(cli, disk_pct=91)
-        self.assertEqual(proc.returncode, 7, proc.stdout)
+        self.assertEqual(proc.returncode, 14, proc.stdout)
         self.assertIn("90%", proc.stdout)
 
-    def test_local_server_with_red_elasticsearch_exits_7(self):
+    def test_local_server_with_red_elasticsearch_exits_14(self):
         cli = self.stub_cli("API Url: http://localhost:4589/api/v2\nUser email: tester", "port: 4589", "red")
         proc = self.run_gate(cli)
-        self.assertEqual(proc.returncode, 7, proc.stdout)
+        self.assertEqual(proc.returncode, 14, proc.stdout)
         self.assertIn("tensorleap-troubleshoot", proc.stdout)
 
     def test_remote_server_ignores_the_local_disk(self):
@@ -155,10 +155,17 @@ class PerfPreflightTest(unittest.TestCase):
     def test_data_dir_not_on_this_host_asks_the_elasticsearch_pod(self):
         cli = self.stub_cli(LOCAL, "port: 4589", pod_disk_pct=92)
         proc = self.run_gate(cli, data_dir=None, _TL_DEFAULT_DATA_DIR=os.path.join(self.tmp.name, "absent"))
-        self.assertEqual(proc.returncode, 7, proc.stdout)
+        self.assertEqual(proc.returncode, 14, proc.stdout)
         self.assertIn("Elasticsearch data volume", proc.stdout)
         self.assertIn("exec tl-elasticsearch-es-master-0 -- df -P /usr/share/elasticsearch/data",
                       self.logged(self.calls))
+
+    def test_the_elasticsearch_pod_disk_is_preferred_when_kubectl_answers(self):
+        cli = self.stub_cli(LOCAL, "port: 4589", pod_disk_pct=93)
+        proc = self.run_gate(cli, disk_pct=10)          # the host's data dir has room
+        self.assertEqual(proc.returncode, 14, proc.stdout)
+        self.assertIn("Elasticsearch data volume", proc.stdout)
+        self.assertEqual(self.logged(self.df_log), "")
 
     def test_kubectl_failing_skips_and_stays_ready(self):
         cli = self.stub_cli(LOCAL, "port: 4589", kubectl_ok=False)
