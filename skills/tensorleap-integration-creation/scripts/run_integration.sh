@@ -3,7 +3,7 @@
 # Monitor-mode run for the Tensorleap integration loop.
 #
 # Runs leap_integration.py through the project's environment (poetry by default;
-# set TL_PY to override) and surfaces
+# pass --python to override) and surfaces
 # the signals you care about: exit code, the readiness verdict, crash lines, and
 # default-use warnings. Call this after EVERY meaningful edit (see SKILL.md run loop).
 #
@@ -17,7 +17,7 @@
 # that as not ready (exit 3) too.
 #
 # Usage:
-#   scripts/run_integration.sh [repo_root] [entry_file]
+#   scripts/run_integration.sh [--python <interpreter>] [repo_root] [entry_file]
 #
 #   repo_root   defaults to the current directory
 #   entry_file  defaults to leap_integration.py
@@ -27,13 +27,29 @@
 #
 # Interpreter selection:
 #   - default: `poetry run python <entry_file>`
-#   - override: set TL_PY to a resolved interpreter path to bypass Poetry shims,
-#     e.g. TL_PY=/path/to/.venv/bin/python scripts/run_integration.sh
+#   - override: --python <interpreter>, an absolute path or one relative to
+#     repo_root, e.g. scripts/run_integration.sh --python .venv/bin/python
+#     (the older TL_PY=<interpreter> environment variable still works)
 #
 set -uo pipefail
 
-REPO_ROOT="${1:-.}"
-ENTRY_FILE="${2:-leap_integration.py}"
+ARGS=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --python)
+      [[ $# -ge 2 ]] || { echo "run_integration: --python needs an interpreter path" >&2; exit 2; }
+      TL_PY="$2"
+      shift 2
+      ;;
+    *)
+      ARGS+=("$1")
+      shift
+      ;;
+  esac
+done
+
+REPO_ROOT="${ARGS[0]:-.}"
+ENTRY_FILE="${ARGS[1]:-leap_integration.py}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 cd "$REPO_ROOT" || { echo "run_integration: cannot cd to $REPO_ROOT" >&2; exit 2; }
