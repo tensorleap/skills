@@ -775,8 +775,10 @@ GREEN) — and stops.
 - **Nondeterministic outputs** (differ between two runs of unchanged code) are checked by
   distribution; report them — seeding them is a behavior change for the user to decide. A
   metric, loss or visualizer that reads a nondeterministic input, ground truth or prediction
-  is still compared sample by sample, within 3x its own largest difference between the two
-  baseline runs.
+  is also compared sample by sample: each value within 3x that sample's difference between
+  the two baseline runs (exact where they agreed), and no more samples beyond that than
+  differed in the baseline. After an output-changing correctness fix, compare measures the
+  fixed run's own noise the same way.
 - **Only exercised code is verified.** Branches the snapshot samples never execute are not
   covered — list them under `coverage_caveats`.
 - **Never trust a claim of equivalence** — a commit message, a comment, "it should be the

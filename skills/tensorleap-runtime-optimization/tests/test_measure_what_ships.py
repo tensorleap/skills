@@ -87,6 +87,8 @@ class CorrectnessFixTest(unittest.TestCase):
         self.assertEqual(fixes[0]["verdict_without_it"], tl_perf.EXIT_NOT_EQUIVALENT)
         accepted = self.synth.result("accepted.json")
         self.assertEqual(accepted["equivalence_baseline"], accepted["run"])
+        # the fixed outputs' own noise is measured on that run
+        self.assertTrue(os.path.exists(os.path.join(accepted["run"], "determinism.json")))
         # the next change is compared with the fixed outputs, not the original ones
         self.profile(SYNTH_ALTER="1")
         proc = self.synth.run("compare")
@@ -218,6 +220,94 @@ class NoisyAugmentationTest(unittest.TestCase):
         self.assertTrue(tl_perf.compare_snapshots(fix, nxt, tl_perf.recentred(nondet, fix), 0, 0)["equivalent"])
 
 
+class PerSampleNoiseTest(unittest.TestCase):
+    """Tiny noise on every prediction; in the baseline one count flipped by 1 and one mask pixel."""
+    N = 20
+    READS = {"handlers": {"metric|count": ["prediction|0"], "visualizer|mask": ["prediction|0"],
+                          "metric|gt_only": ["gt|y"], "metric|both": ["gt|y", "prediction|0"]},
+             "model_feed": ["input|x"]}
+
+    def run_once(self):
+        r = {}
+        for s in range(self.N):
+            r[("input|x|value", s)] = np.array([float(s)], np.float32)
+            r[("gt|y|value", s)] = np.array([float(s % 3)], np.float32)
+            r[("prediction|0|value", s)] = np.array([0.5 + s * 0.01, 0.5 - s * 0.01], np.float32)
+            r[("metric|count|value", s)] = np.array([float(s % 5)], np.float32)
+            r[("metric|gt_only|value", s)] = np.array([float(s % 3) * 2], np.float32)
+            r[("metric|both|value", s)] = np.array([1000.0], np.float32)
+            img = np.zeros((8, 8), np.uint8)
+            img[:s % 8, :] = 200
+            r[("visualizer|mask|value", s)] = img
+        return r
+
+    def setUp(self):
+        self.r1, r2 = self.run_once(), self.run_once()
+        for s in range(self.N):
+            r2[("prediction|0|value", s)] = self.r1[("prediction|0|value", s)] + np.float32(1e-7 * (s + 1))
+        r2[("metric|count|value", 3)] = self.r1[("metric|count|value", 3)] + 1
+        v = r2[("visualizer|mask|value", 4)].copy()
+        v[7, 7] = 200
+        r2[("visualizer|mask|value", 4)] = v
+        self.r2 = r2
+        self.nondet = tl_perf.determinism(self.r1, r2)
+
+    def equivalent(self, change):
+        cur = dict(self.r1)
+        for s in range(self.N):
+            cur.update(change(s))
+        return tl_perf.compare_snapshots(self.r1, cur, self.nondet, 0, 0, self.READS)["equivalent"]
+
+    def test_the_baseline_repeat_is_equivalent(self):
+        self.assertTrue(tl_perf.compare_snapshots(self.r1, self.r2, self.nondet, 0, 0, self.READS)["equivalent"])
+
+    def test_one_flipped_sample_does_not_open_the_whole_field(self):
+        self.assertFalse(self.equivalent(lambda s: {("metric|count|value", s): self.r1[("metric|count|value", s)] + 2.9}))
+
+    def test_a_mask_visualizer_replaced_by_a_constant_image(self):
+        self.assertFalse(self.equivalent(lambda s: {("visualizer|mask|value", s): np.full((8, 8), 17, np.uint8)}))
+
+    def test_a_metric_on_clean_fields_is_exact(self):
+        self.assertFalse(self.equivalent(
+            lambda s: {("metric|gt_only|value", s): self.r1[("metric|gt_only|value", s)] + 1e-3}))
+
+    def test_no_float16_slack_where_the_baseline_runs_agreed(self):
+        self.assertFalse(self.equivalent(
+            lambda s: {("metric|both|value", s): np.array([1000.0 * 1.0009], np.float32)}))
+
+    def test_a_handler_that_became_noisy_after_a_fix_is_judged_by_the_fix_runs_noise(self):
+        rng = np.random.default_rng(0)
+        reads = {"handlers": {"metric|m": ["input|aug"]}, "model_feed": ["input|aug"]}
+
+        def run():
+            r = {}
+            for s in range(12):
+                a = np.array([s + rng.normal()], np.float32)
+                r[("input|aug|value", s)] = a
+                r[("metric|m|value", s)] = a * 10
+            return r
+        fix, fix_repeat, nxt = run(), run(), run()
+        nondet = tl_perf.determinism(fix, fix_repeat)        # what compare measures on the fix run
+        self.assertTrue(tl_perf.compare_snapshots(fix, nxt, nondet, 0, 0, reads)["equivalent"])
+
+    def test_an_older_noise_record_keeps_the_distribution_check(self):
+        rng = np.random.default_rng(1)
+
+        def run():
+            r = {}
+            for s in range(12):
+                a = np.array([s + rng.normal()], np.float32)
+                r[("input|aug|value", s)] = a
+                r[("metric|m|value", s)] = a * 10
+            return r
+        b1, b2 = run(), run()
+        nondet = tl_perf.determinism(b1, b2)
+        for info in nondet.values():
+            info.pop("max_abs_diff")
+            info.pop("diffs")
+        self.assertTrue(tl_perf.compare_snapshots(b1, run(), nondet, 0, 0, None)["equivalent"])
+
+
 class ImportCostTest(unittest.TestCase):
     def test_libraries_that_load_each_other_are_one_candidate(self):
         probes = {("ultra",): (235.0, 1.2, ["ultra", "pd", "mpl"]), ("pd",): (40.0, 0.3, ["pd"]),
@@ -289,6 +379,17 @@ class ImportCostTest(unittest.TestCase):
         self.assertIsNone(refusal(eq, ["metric|m|value"], 0.05, 0.0, 1.0, "m"))   # timing noise
         self.assertIn("incomplete", refusal({"equivalent": False, "error": "snapshot missing"}, [], 0.0, 0.0, 1.0, "m"))
         self.assertEqual(refusal(eq, [], 0.0, 0.0, 1.0, "m", setup_warning="float16 differs"), "float16 differs")
+
+    def test_a_declared_output_that_vanished_counts_as_changed(self):
+        eq = {"equivalent": False, "missing": ["metric|m|value @ s1"]}
+        refusal = tl_perf._correctness_refusal
+        self.assertIsNone(refusal(eq, [], 0.0, 0.0, 1.0, "m"))
+        self.assertIn("incomplete", refusal(eq, [], 0.0, 0.0, 1.0, "other"))
+
+    def test_an_equivalent_change_with_a_gain_is_not_a_correctness_fix(self):
+        refusal = tl_perf._correctness_refusal
+        self.assertIn("plain `tl_perf compare`", refusal({"equivalent": True}, [], 0.2, 0.0, 1.0, None, min_gain=0.05))
+        self.assertIsNone(refusal({"equivalent": True}, [], 0.01, 0.0, 1.0, None, min_gain=0.05))
 
     def test_a_correctness_fix_may_not_hide_a_regression(self):
         ok = {"equivalent": True}
