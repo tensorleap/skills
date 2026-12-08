@@ -12,7 +12,8 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from test_tl_perf import TL_PERF, tl_perf  # noqa: E402
+from test_tl_perf import TL_PERF, SyntheticEnv, tl_perf  # noqa: E402
+from test_memory import FAST, HAS_MPL, user_memory  # noqa: E402
 
 
 class NoqaReexportTest(unittest.TestCase):
@@ -23,6 +24,7 @@ class NoqaReexportTest(unittest.TestCase):
             with open(path, "w") as fh:
                 fh.write("import json  # noqa: F401\n"
                          "import csv  # noqa\n"
+                         "import shlex  # NOQA: f401\n"
                          "from os import (  # noqa: F401\n    sep,\n)\n"
                          "import string  # noqa: E402\n"
                          "import textwrap\n")
@@ -47,6 +49,40 @@ class GrowthSignalTest(unittest.TestCase):
             f.self = f
         del f
         self.assertNotIn("Figure", tl_perf._object_counts())
+
+
+class GrowthByStageTest(unittest.TestCase):
+    """One memory pass with a bounded cache, a session loaded per encoder call and a figure
+    left open per visualizer call: growth is judged in the second half of each stage."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.synth = SyntheticEnv()
+        env = dict(SYNTH_MEM_BOUNDED="30", SYNTH_SESSION_LEAK="1")   # 30: full before mid-pass, above the growth bar
+        if HAS_MPL:
+            env["SYNTH_MEM_FIG"] = "1"
+        cls.proc = cls.synth.run("profile", *FAST, **env)
+        cls.m8 = {f["path"]: f for f in user_memory(cls.synth)["findings"] if f["class"] == "M8"} \
+            if cls.proc.returncode == 0 else {}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.synth.close()
+
+    def test_profile_ran(self):
+        self.assertEqual(self.proc.returncode, 0, self.proc.stderr[-3000:])
+
+    def test_a_cache_that_filled_and_stopped_is_not_growth(self):
+        self.assertFalse([p for p in self.m8 if p.endswith("BOUNDED")], self.m8)
+
+    def test_a_session_loaded_per_encoder_call_is_reported(self):
+        self.assertIn("InferenceSession", self.m8)
+        self.assertIn("generation", self.m8["InferenceSession"]["detail"])
+
+    @unittest.skipUnless(HAS_MPL, "matplotlib not installed")
+    def test_a_figure_left_open_per_visualizer_call_is_reported(self):
+        self.assertIn("Figure", self.m8)
+        self.assertIn("visualizers", self.m8["Figure"]["detail"])
 
 
 class CommandLineTest(unittest.TestCase):

@@ -2758,7 +2758,7 @@ def _static_unused_imports(root):
             # `# noqa` / `# noqa: F401` on the import marks a deliberate re-export or side effect
             for ln in range(node.lineno, (getattr(node, "end_lineno", None) or node.lineno) + 1):
                 m = NOQA.search(lines[ln - 1]) if ln <= len(lines) else None
-                if m and (not m.group(1) or "F401" in m.group(1)):
+                if m and (not m.group(1) or "F401" in m.group(1).upper()):
                     return True
             return False
         bound = []
@@ -2839,9 +2839,19 @@ def worker_memory(plan, result):
     step = max(1, len(selection) // 50)
     prof.start("generation")
     lens_mid = {}
+    # Object counts halfway through and at the end of each stage: a leak keeps growing in the
+    # second half of a stage; a cache that filled up and stopped does not.
+    stage_objects = {}
+
+    def counts_paused(stage):
+        prof.stop()
+        c = _object_counts()
+        prof.start(stage)
+        return c
     for i, (state, sid) in enumerate(selection):
         if i == len(selection) // 2:
             lens_mid = _container_lengths(plan["root"])
+            stage_objects["generation"] = [counts_paused("generation")]
         fetch(integ, state, sid)                  # result dropped: hold nothing
         if has_masks:                             # instance rows: built per instance, also dropped
             for one in (sid if isinstance(sid, list) else [sid]):
@@ -2851,6 +2861,8 @@ def worker_memory(plan, result):
             trace.append((n_rows, rss_now_gb()))
     rss["generation"] = rss_now_gb()
     rss["generation_peak"] = peak_rss_gb()
+    if "generation" in stage_objects:
+        stage_objects["generation"].append(counts_paused("generation"))
 
     payload = LazyPayload(plan["payload_path"]) if plan.get("payload_path") and \
         os.path.isfile(plan["payload_path"]) else None
@@ -2893,18 +2905,18 @@ def worker_memory(plan, result):
 
     all_idx = list(range(len(vis_samples))) if payload is not None else []
     prof.start("metrics")
+    half = len(all_idx) // 2
     if all_idx:
-        run_metrics(all_idx)
+        run_metrics(all_idx[:half])
+        stage_objects["metrics"] = [counts_paused("metrics")]
+        run_metrics(all_idx[half:])
+        stage_objects["metrics"].append(counts_paused("metrics"))
     rss["metrics"] = rss_now_gb()
     rss["metrics_peak"] = peak_rss_gb()
     prof.start("visualizers")
-    objects_mid = None
     if all_idx:
-        half = len(all_idx) // 2
         run_visualizers(all_idx[:half])
-        prof.stop()
-        objects_mid = _object_counts()           # growth must continue past here to be a leak
-        prof.start("visualizers")
+        stage_objects["visualizers"] = [counts_paused("visualizers")]
         run_visualizers(all_idx[half:])
     rss["visualizers"] = rss_now_gb()
     prof.stop()
@@ -2912,6 +2924,8 @@ def worker_memory(plan, result):
     rss["peak"] = peak
     lens_end = _container_lengths(plan["root"])
     objects_end = _object_counts()
+    if "visualizers" in stage_objects:
+        stage_objects["visualizers"].append(objects_end)
 
     # Phase 2: tracemalloc peaks per handler (the footprint above is already recorded).
     tracemalloc.start(1)
@@ -2971,11 +2985,13 @@ def worker_memory(plan, result):
             findings.append({"class": "M8", "path": name, "bytes": 0, "lossless_hint": None,
                              "detail": "global container grew %d → %d over %d samples" % (before, after, n_rows)})
     for kind, n in objects_end.items():
-        mid = (objects_mid or {}).get(kind, 0)
-        if n - objects_start.get(kind, 0) >= 3 and (objects_mid is None or n - mid >= 2):
+        late = [st for st, (mid, end) in ((k, v) for k, v in stage_objects.items() if len(v) == 2)
+                if end.get(kind, 0) - mid.get(kind, 0) >= 2]
+        if n - objects_start.get(kind, 0) >= 3 and (late or not stage_objects):
             findings.append({"class": "M8", "path": kind, "bytes": 0, "lossless_hint": None,
-                             "detail": "%d → %d live %s objects across the samples (one per call is never "
-                                       "released)" % (objects_start.get(kind, 0), n, kind)})
+                             "detail": "%d → %d live %s objects across the samples, still growing in the "
+                                       "second half of the %s (one per call is never released)" % (
+                                           objects_start.get(kind, 0), n, kind, " and ".join(late) or "samples")})
     sessions = sum(v for k, v in objects_start.items() if k != "Figure")
     if sessions:
         findings.append({"class": "M12", "path": "models/sessions", "bytes": 0, "lossless_hint": None,

@@ -196,7 +196,8 @@ Memory options: `profile --memory-samples N` (samples per state in the memory pa
 2. **Repo state (git repos only).** `git status`. If there are uncommitted changes, **ask**
    whether to commit them first — never mix the user's work with optimization commits. Then
    create a branch: the name the user gave, else `<current branch>-optimized` (`git switch -c
-   <branch>-optimized`; add a suffix if it exists). (`tl_perf` gives its
+   <branch>-optimized`; add a suffix if it exists; on a detached HEAD, where there is no current
+   branch, use `optimized-<short commit sha>`). (`tl_perf` gives its
    output directory its own `.gitignore`: only the report, the log and `static.json` are
    ever committed.)
 3. **`tl_perf preflight`.** Act on the exit code (table above). Note in the log: device,
@@ -231,7 +232,9 @@ Memory options: `profile --memory-samples N` (samples per state in the memory pa
    Elasticsearch is red: Elasticsearch stops writing at 90% disk, and an evaluation then
    hangs in Data Loader Preparation without an error. Ask the user to free disk space and
    re-run the check before Phase 6; if Elasticsearch stays red, point them to the
-   `tensorleap-troubleshoot` skill.
+   `tensorleap-troubleshoot` skill. The disk checked is the server's data directory, found
+   the way `leap` finds it. Only if the user says these checks are wrong for their setup,
+   re-run with `TL_SKIP_LOCAL_CHECKS=1`.
 
 **GATE:** `preflight` exits 0 (or 4 with the CPU-floor caveat noted).
 
@@ -573,24 +576,27 @@ at least as well, so don't go below it.
    every per-sample list the encoders index the same way (paths, labels, boxes):
    - list of ids:
      ```python
-     # smoke-validation cap: not for merge
-     import random
-     keep = sorted(random.Random(0).sample(range(len(sample_ids)), min(50, len(sample_ids))))
+     from random import Random as _SmokeRandom  # smoke-validation cap: not for merge
+     keep = sorted(_SmokeRandom(0).sample(range(len(sample_ids)), min(50, len(sample_ids))))
      sample_ids = [sample_ids[i] for i in keep]
      ```
      (and `paths = [paths[i] for i in keep]` for each parallel list);
-   - grouped response: whole groups, at random, until about 50 samples:
+   - grouped response (e.g. a list of sequences): whole groups, taken in a seeded random
+     order until about 50 samples, then put back in their original order:
      ```python
-     # smoke-validation cap: not for merge
-     import random
-     kept, n = [], 0
-     for g in random.Random(0).sample(groups, len(groups)):
+     from random import Random as _SmokeRandom  # smoke-validation cap: not for merge
+     keep, n = [], 0
+     for i in _SmokeRandom(0).sample(range(len(groups)), len(groups)):
          if n >= 50:
              break
-         kept.append(g)
-         n += len(g)
+         keep.append(i)
+         n += len(groups[i])
+     keep.sort()
+     groups = [groups[i] for i in keep]
      ```
-     then build the response from `kept`;
+     and apply the same `keep` to every list parallel to `groups`. When the groups are a
+     dict, cap its keys: `keys = sorted(groups)`, pick positions in `keys` as above, then
+     `groups = {keys[i]: groups[keys[i]] for i in keep}`;
    - `length=` form: the encoders read position `idx` of something in `data`; pick positions
      the same way and narrow what they read, e.g.
      `data["items"] = [data["items"][i] for i in keep]` and `length=len(keep)`. When `data`

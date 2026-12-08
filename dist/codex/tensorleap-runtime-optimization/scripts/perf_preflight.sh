@@ -102,18 +102,47 @@ esac
 # 4. Local server only: host disk and Elasticsearch -----------------------------
 # Elasticsearch stops writing new indices when its disk is 90% full: the push still succeeds,
 # and the evaluation then hangs in Data Loader Preparation with no error. A remote server's
-# disk is not this machine's, so these checks are skipped there.
-if [[ "$LOCAL" == 1 ]]; then
-  DISK_PCT="$(df -P "${TL_DATA_DIR:-$HOME}" 2>/dev/null | awk 'NR==2 {gsub("%","",$5); print $5}')"
-  if [[ -n "$DISK_PCT" && "$DISK_PCT" -ge 85 ]]; then
-    fail "Host disk" "${DISK_PCT}% used (Elasticsearch stops writing at 90%)"
+# disk is not this machine's, so these checks are skipped there. TL_SKIP_LOCAL_CHECKS=1 skips them too.
+skip(){ printf '  [SKIP] %-22s %s\n' "$1" "$2"; }
+# kubectl through the CLI, bounded: --request-timeout covers the API call, timeout/gtimeout the rest.
+TO="$(command -v timeout || command -v gtimeout || true)"
+kc(){
+  if [[ -n "$TO" ]]; then "$TO" 30 "$TL_CLI" server tools kubectl --request-timeout=20s "$@"
+  else "$TL_CLI" server tools kubectl --request-timeout=20s "$@"; fi
+}
+if [[ "$LOCAL" == 1 && "${TL_SKIP_LOCAL_CHECKS:-0}" == 1 ]]; then
+  skip "Host disk" "TL_SKIP_LOCAL_CHECKS=1"
+  skip "Elasticsearch" "TL_SKIP_LOCAL_CHECKS=1"
+elif [[ "$LOCAL" == 1 ]]; then
+  # The server's data dir, found the way leap finds it: the first of $TL_DATA_DIR, the installer's
+  # profile.d line and this user's leap config that holds an install (manifests/params.yaml).
+  DATA_DIR=""
+  for d in "${TL_DATA_DIR:-}" \
+    "$(sed -n 's/^export TL_DATA_DIR=//p' "${TL_PROFILE_D:-/etc/profile.d/tensorleap.sh}" 2>/dev/null | head -1 | sed 's/[[:space:]#].*//' | tr -d "\"'")" \
+    "$(sed -n 's/^data_dir:[[:space:]]*//p' "$HOME/.config/tensorleap/config.yaml" 2>/dev/null | head -1)"; do
+    if [[ -n "$d" && -f "$d/manifests/params.yaml" ]]; then DATA_DIR="$d"; break; fi
+  done
+  DATA_DIR="${DATA_DIR:-${_TL_DEFAULT_DATA_DIR:-/var/lib/tensorleap/standalone}}"  # override for tests only
+  if [[ -d "$DATA_DIR" ]]; then
+    DISK_WHERE="$DATA_DIR"
+    DISK_PCT="$(df -P "$DATA_DIR" 2>/dev/null | awk 'NR==2 {gsub("%","",$5); print $5}')"
+  else
+    # The data dir is not on this host's filesystem (e.g. inside a VM): ask the Elasticsearch pod.
+    DISK_WHERE="Elasticsearch data volume"
+    DISK_PCT="$(kc -n tensorleap exec tl-elasticsearch-es-master-0 -- df -P /usr/share/elasticsearch/data 2>/dev/null \
+                | awk 'NR==2 {gsub("%","",$5); print $5}')"
+  fi
+  if [[ ! "$DISK_PCT" =~ ^[0-9]+$ ]]; then
+    skip "Host disk" "usage of $DISK_WHERE not readable here"
+  elif [[ "$DISK_PCT" -ge 85 ]]; then
+    fail "Host disk" "${DISK_PCT}% used on $DISK_WHERE (Elasticsearch stops writing at 90%)"
     note "Free disk space (docker system prune, old datasets) to below 85%, then re-run this gate."
     echo; echo "STOP — free disk space before the validation push."
     exit 7
+  else
+    pass "Host disk" "${DISK_PCT}% used on $DISK_WHERE"
   fi
-  [[ -n "$DISK_PCT" ]] && pass "Host disk" "${DISK_PCT}% used"
-  ES="$("$TL_CLI" server tools kubectl --request-timeout=20s -n tensorleap get elasticsearch \
-        -o 'jsonpath={.items[0].status.health}' 2>/dev/null)"
+  ES="$(kc -n tensorleap get elasticsearch -o 'jsonpath={.items[0].status.health}' 2>/dev/null)"
   case "$ES" in
     green|yellow) pass "Elasticsearch" "$ES" ;;
     red)
@@ -123,7 +152,7 @@ if [[ "$LOCAL" == 1 ]]; then
       echo; echo "STOP — the server can't store an evaluation now."
       exit 7
       ;;
-    *) printf '  [SKIP] %-22s %s\n' "Elasticsearch" "health not readable here" ;;
+    *) skip "Elasticsearch" "health not readable here (kubectl failed or timed out)" ;;
   esac
 fi
 
