@@ -1668,12 +1668,19 @@ def _within_band(cur, r1, r2, stat, rel):
 
 def compare_snapshots(base, cur, nondet, rtol, atol):
     mismatched, distribution, missing, checked = {}, {}, [], 0
+    # A metric, loss or visualizer fed a nondeterministic input or prediction is itself
+    # nondeterministic for that sample, even when its two baseline runs happened to agree
+    # (float16 inputs round small differences away most of the time, not always).
+    upstream = {s for f, info in nondet.items() if f.split("|")[0] in ("input", "gt", "prediction")
+                for s in info["samples"]}
     for key, bv in base.items():
         field, sample = key
         if key not in cur:
             missing.append("%s @ %s" % key)
             continue
         if field in nondet and sample in set(nondet[field]["samples"]):
+            continue
+        if sample in upstream and field.split("|")[0] in ("metric", "loss", "visualizer"):
             continue
         checked += 1
         ok, detail = values_equal(bv, cur[key], rtol, atol)

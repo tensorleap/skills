@@ -127,6 +127,21 @@ class GateAndAcceptedRunTest(unittest.TestCase):
             self.assertEqual(tl_perf.accepted_profile(out)["run"], "002")
 
 
+class DownstreamOfNoiseTest(unittest.TestCase):
+    def test_a_loss_fed_a_noisy_input_is_not_compared_bit_for_bit(self):
+        r1 = {("input|x|value", "a"): 1.0, ("input|x|value", "b"): 2.0,
+              ("loss|mse|value", "a"): 0.5, ("loss|mse|value", "b"): 0.7}
+        r2 = dict(r1)
+        r2[("input|x|value", "a")] = 1.01           # sample "a" is noisy upstream
+        nondet = tl_perf.determinism(r1, r2)
+        cur = dict(r1)
+        cur[("input|x|value", "a")] = 0.99
+        cur[("loss|mse|value", "a")] = 0.51           # float16 rounding let the noise through
+        self.assertTrue(tl_perf.compare_snapshots(r1, cur, nondet, 0, 0)["equivalent"])
+        cur[("loss|mse|value", "b")] = 0.8            # "b" has no upstream noise: still strict
+        self.assertFalse(tl_perf.compare_snapshots(r1, cur, nondet, 0, 0)["equivalent"])
+
+
 class ImportCostTest(unittest.TestCase):
     def test_libraries_that_load_each_other_are_one_candidate(self):
         probes = {("ultra",): (235.0, 1.2, ["ultra", "pd", "mpl"]), ("pd",): (40.0, 0.3, ["pd"]),
