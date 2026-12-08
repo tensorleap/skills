@@ -937,12 +937,15 @@ Add these one at a time, running after each:
   one value per sample has that batch's values dropped, with a warning in the
   UI. On `code-loader` below 1.0.225 (Authoring order, step 0), check each metric/loss by
   hand when you add it: call it on the same sample with float32 and with
-  float16 inputs, and a NaN or inf that the float32 call doesn't give is a
-  failure (item 4 below). From 1.0.202 the decorator itself casts inputs to
-  float16, so run the float32 call with
-  `TL_DISABLE_ENGINE_FLOAT16_SIMULATION=true` set for that call only; below
-  1.0.202 a plain call is float32. Also call each metric with a batch of 2 and
-  check it returns 2 values, each equal to the single-sample value. Tell the
+  float16 inputs, and an error, NaN or inf that the float32 call doesn't give
+  is a failure (item 4 below). For the float16 call, pass float16-cast arrays;
+  below 1.0.202 cast only float arrays whose largest absolute value is at most
+  65,504, as the platform does. From 1.0.202 the decorator itself casts inputs
+  to float16, so set `os.environ["TL_DISABLE_ENGINE_FLOAT16_SIMULATION"] =
+  "true"` only around the float32 call and unset it in a `finally`; below
+  1.0.202 a plain call is float32. Also call each `@tensorleap_custom_metric`
+  with a batch of 2 and check it returns 2 values, each matching the
+  single-sample value within rounding (NaN matches NaN). Tell the
   user what wasn't tested and log it in `integration-report.md`. Give a metric its `direction`
   (`MetricDirection.Upward`/`Downward`). A metric/loss must **discriminate
   better predictions from worse ones** — "it runs and returns varying numbers"
