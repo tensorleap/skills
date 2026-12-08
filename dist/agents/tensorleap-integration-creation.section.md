@@ -547,13 +547,19 @@ order:
      around it.
    - **Validate `code_loader`.** If it isn't installed, install the latest release.
      If it is, require `code-loader >= 1.0.142`; if older, stop and report it as a
-     blocker. Don't upgrade an installed version (the user may need it), but older
-     versions test less: below 1.0.202 the local test does not give metrics/losses
-     float16 inputs; below 1.0.225 it does not fail a metric/loss that turns
-     NaN/inf only under float16, nor check that a metric returns one value per
-     sample. On such a version, call each metric and loss once with float16
-     inputs and each metric with a batch of 2, and tell the user what wasn't
-     tested.
+     blocker. Don't upgrade an installed version only to get these checks (the
+     user may need it); the version gates elsewhere in this skill still apply.
+     Older versions test less: below 1.0.202 the local test does not give
+     metrics/losses float16 inputs; below 1.0.225 it does not fail a metric/loss
+     that turns NaN/inf only under float16, nor run a metric on a batch of more
+     than one sample. On such a version, check by hand: call each metric and
+     loss on the same sample with float32 and with float16 inputs: a NaN or inf
+     that the float32 call doesn't give is a failure (item 4 under **Metrics /
+     custom loss**); call each metric with a batch of 2 and check it returns 2
+     values, each equal to the single-sample value. From 1.0.202 the local test
+     already feeds float16, so on 1.0.202–1.0.224 only the comparison and the
+     batch-of-2 call are manual. Tell the user what wasn't tested and log it in
+     `integration-report.md`.
    - **Make the dataset reachable — pick the Data delivery row.** A file is
      readable on the platform only if it's in `leap.yaml`, the data volume, or
      runtime-fetched into the volume (see **Data delivery** above). For the common
@@ -915,10 +921,11 @@ Add these one at a time, running after each:
     4. For box detectors, return the filled box rectangle as the mask.
 - **Metrics / custom loss** — return a **batch-aligned 1D array (one value per
   sample)**, not a single scalar. Before metrics and losses run, the platform
-  turns every float input whose values fit float16 into float16, and nothing
-  casts it back; in evaluation a custom loss gets one sample at a time. A
+  turns float ground truth and predictions whose values fit float16 into
+  float16, and nothing casts them back. In evaluation a custom loss gets one
+  sample at a time, so a custom loss needs no batch support in evaluation. A
   metric that doesn't return one value per sample has that batch's values
-  dropped with an error. Give a metric its `direction`
+  dropped, with a warning in the UI. Give a metric its `direction`
   (`MetricDirection.Upward`/`Downward`). A metric/loss must **discriminate
   better predictions from worse ones** — "it runs and returns varying numbers"
   is **not** sufficient. Stop and repair if any holds:
@@ -945,7 +952,8 @@ Add these one at a time, running after each:
        them to float32 first. Operations with no float16 implementation crash,
        small constants (e.g. `1e-12`) round to 0 and give NaN, and products
        above 65,504 (e.g. box areas in pixels) become inf. Cast to float32
-       inside the function.
+       inside the function. Don't set `TL_DISABLE_ENGINE_FLOAT16_SIMULATION` to
+       make the local test pass.
 - **Predicted class (classification models: always)** — add a per-sample
   predicted-class field, so the analysis skill can show which classes the model
   confuses (label x prediction). It reads two things, so match them exactly:
