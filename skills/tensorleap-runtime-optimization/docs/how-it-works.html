@@ -189,7 +189,7 @@ svg .good { fill: var(--good); } svg .crit { fill: var(--crit); }
     <div>
       <h4>What you get back</h4>
       <ul>
-        <li>The optimized code, with each accepted fix saved as a patch in <code>fixes/</code>. In a git repo, also one commit per fix on a <code>tensorleap-runtime-optimization</code> branch.</li>
+        <li>The optimized code, with each accepted fix saved as a patch in <code>fixes/</code>. In a git repo, also one commit per fix on a new branch (your name for it, else <code>&lt;branch&gt;-optimized</code>).</li>
         <li><code>optimization-log.md</code>: every candidate, the evidence, what was tried, the verdict.</li>
         <li><code>report.md</code> and <code>report.html</code>: Part 1 offline, Part 2 online when diagnostics ran.</li>
       </ul>
@@ -725,7 +725,7 @@ svg .good { fill: var(--good); } svg .crit { fill: var(--crit); }
     <li><code>tl_perf restore</code> returns the code to the last accepted copy, undoing what wasn’t accepted, including the smoke or diagnostics cap, which is applied in place and never committed. It leaves the push config alone and moves new files aside instead of deleting them.</li>
     <li><code>compare</code> and <code>report</code> refuse to run while a cap is still in the code. The guard looks for the cap’s marker comment in <code>.py</code>, <code>.yaml</code>, <code>.yml</code>, <code>.toml</code>, <code>.cfg</code> and <code>.ini</code> files (not <code>leap.yaml</code>), so a cap set through a config key is caught when its line carries the marker, as the skill instructs.</li>
     <li><code>compare</code> warns when the code changed after the last profile.</li>
-    <li>In a git repo the skill also works on one branch, <code>tensorleap-runtime-optimization</code>, with one commit per accepted fix. The patches are written either way.</li>
+    <li>In a git repo the skill also works on one new branch (your name for it, else <code>&lt;branch&gt;-optimized</code>), with one commit per accepted fix. The patches are written either way.</li>
   </ul>
   <div class="example"><h4>From the test integrations</h4><ul>
 <li><b>PARQ-70k, blind run without git</b>: fix 1 was accepted and written as patch <code>01</code>. A later candidate was rejected (exit 9), and restore reported “code back to runs/002 (2 file(s) restored)”. The smoke cap was applied in place, pushed and restored, leaving no cap marker. Done in 695 s: expected runtime 257.5 → 181.0 s (−30%), memory 0.61 → 0.31 GB per worker, outputs bit-identical, smoke Evaluate finished (53 s, 100 samples). Applying the patches to the original code reproduced the final code exactly.</li>
