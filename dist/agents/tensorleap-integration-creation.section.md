@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-integration-creation -->
-<!-- Tensorleap skill 'tensorleap-integration-creation' v0.12.0, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-integration-creation' v0.12.1, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
 # Writing a Tensorleap integration
 
 You are authoring `leap_integration.py` (the decorator-based style), not the
@@ -547,7 +547,14 @@ order:
      around it.
    - **Validate `code_loader`.** If it isn't installed, install the latest release.
      If it is, require `code-loader >= 1.0.142`; if older, stop and report it as a
-     blocker.
+     blocker. Older versions test metrics and losses less: below 1.0.202 the
+     local test does not give them float16 inputs; below 1.0.225 it does not
+     fail a metric/loss that turns NaN/inf only under float16, nor run a metric
+     on a batch of more than one sample. Note which of these float16 and
+     batch-of-2 checks the installed version lacks; you run them by hand under
+     **Metrics / custom loss**. Don't upgrade an installed version only to get
+     these checks (the user may need it); the version gates elsewhere in this
+     skill still apply.
    - **Make the dataset reachable — pick the Data delivery row.** A file is
      readable on the platform only if it's in `leap.yaml`, the data volume, or
      runtime-fetched into the volume (see **Data delivery** above). For the common
@@ -908,7 +915,24 @@ Add these one at a time, running after each:
        above the threshold must be exactly what the model produces there.
     4. For box detectors, return the filled box rectangle as the mask.
 - **Metrics / custom loss** — return a **batch-aligned 1D array (one value per
-  sample)**, not a single scalar. Give a metric its `direction`
+  sample)**, not a single scalar. Before metrics and losses run, the platform
+  turns float ground truth and predictions whose values fit float16 into
+  float16, and nothing casts them back. A custom loss still returns one value
+  per sample; in evaluation it is called one sample at a time (batch dimension
+  1), so the batch-of-2 check is for metrics only. A metric that doesn't return
+  one value per sample has that batch's values dropped, with a warning in the
+  UI. On `code-loader` below 1.0.225 (Authoring order, step 0), check each metric/loss by
+  hand when you add it: call it on the same sample with float32 and with
+  float16 inputs, and an error, NaN or inf that the float32 call doesn't give
+  is a failure (item 4 below). For the float16 call, pass float16-cast arrays;
+  below 1.0.202 cast only float arrays whose largest absolute value is at most
+  65,504, as the platform does. From 1.0.202 the decorator itself casts inputs
+  to float16, so set `os.environ["TL_DISABLE_ENGINE_FLOAT16_SIMULATION"] =
+  "true"` only around the float32 call and unset it in a `finally`; below
+  1.0.202 a plain call is float32. Also call each `@tensorleap_custom_metric`
+  with a batch of 2 and check it returns 2 values, each matching the
+  single-sample value within rounding (NaN matches NaN). Tell the
+  user what wasn't tested and log it in `integration-report.md`. Give a metric its `direction`
   (`MetricDirection.Upward`/`Downward`). A metric/loss must **discriminate
   better predictions from worse ones** — "it runs and returns varying numbers"
   is **not** sufficient. Stop and repair if any holds:
@@ -931,6 +955,13 @@ Add these one at a time, running after each:
        positive on an empty image is a real error (precision `0`, recall
        `None`). Same policy as missing metadata
        (`.tensorleap/reference/metadata.md`).
+    4. **float16 inputs** — it does arithmetic on its inputs without casting
+       them to float32 first. Operations with no float16 implementation crash,
+       small constants (e.g. `1e-12`) round to 0 and give NaN, and products
+       above 65,504 (e.g. box areas in pixels) become inf. Cast to float32
+       inside the function. Don't set `TL_DISABLE_ENGINE_FLOAT16_SIMULATION` to
+       make the local test pass; it is only for the float32 reference call of
+       the manual check.
 - **Predicted class (classification models: always)** — add a per-sample
   predicted-class field, so the analysis skill can show which classes the model
   confuses (label x prediction). It reads two things, so match them exactly:
