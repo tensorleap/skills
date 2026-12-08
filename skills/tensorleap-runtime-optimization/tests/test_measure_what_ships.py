@@ -72,7 +72,13 @@ class CorrectnessFixTest(unittest.TestCase):
         self.profile()
         self.profile(SYNTH_ALTER="1")
         self.assertEqual(self.synth.run("compare", "--correctness-fix", " ").returncode, tl_perf.EXIT_BLOCKER)
-        proc = self.synth.run("compare", "--correctness-fix", "metadata was off by one")
+        proc = self.synth.run("compare", "--correctness-fix", "metadata was off by one", "--min-gain", "0.5")
+        self.assertEqual(proc.returncode, tl_perf.EXIT_BLOCKER, proc.stdout + proc.stderr)
+        self.assertIn("--fields", proc.stderr)                       # changed outputs must be declared
+        proc = self.synth.run("compare", "--correctness-fix", "metadata was off by one", "--fields", "mean_value", "--min-gain", "0.5")
+        self.assertEqual(proc.returncode, tl_perf.EXIT_BLOCKER, proc.stdout + proc.stderr)
+        self.assertIn("beyond the declared", proc.stderr)
+        proc = self.synth.run("compare", "--correctness-fix", "metadata was off by one", "--fields", "scan_position", "--min-gain", "0.5")
         self.assertEqual(proc.returncode, tl_perf.EXIT_OK, proc.stdout + proc.stderr)
         self.assertIn("CORRECTNESS FIX", proc.stdout)
         fixes = self.synth.result("correctness.json")
@@ -136,8 +142,11 @@ class DownstreamOfNoiseTest(unittest.TestCase):
         nondet = tl_perf.determinism(r1, r2)
         cur = dict(r1)
         cur[("input|x|value", "a")] = 0.99
-        cur[("loss|mse|value", "a")] = 0.51           # float16 rounding let the noise through
+        cur[("loss|mse|value", "a")] = 0.502          # float16 rounding let the noise through
         self.assertTrue(tl_perf.compare_snapshots(r1, cur, nondet, 0, 0)["equivalent"])
+        cur[("loss|mse|value", "a")] = 999.0          # but a real change on that sample is caught
+        self.assertFalse(tl_perf.compare_snapshots(r1, cur, nondet, 0, 0)["equivalent"])
+        cur[("loss|mse|value", "a")] = 0.502
         cur[("loss|mse|value", "b")] = 0.8            # "b" has no upstream noise: still strict
         self.assertFalse(tl_perf.compare_snapshots(r1, cur, nondet, 0, 0)["equivalent"])
 
@@ -169,6 +178,22 @@ class ImportCostTest(unittest.TestCase):
         self.assertIn("mpl + pd + ultra", targets)
         self.assertIn("tv", targets)
         self.assertNotIn("pd", targets)
+
+    def test_census_counts_an_unbounded_cache(self):
+        @functools.cache
+        def load(i):
+            return np.zeros(2 ** 20, np.float64) + i
+        for i in range(3):
+            load(i)
+        self.assertGreater(tl_perf.Census().size(load, "mod.load"), 3 * 8 * 2 ** 20)
+
+    def test_a_lossy_speed_change_is_not_a_correctness_fix(self):
+        eq = {"equivalent": False, "mismatched_fields": {"metric|m|value": {}}}
+        why = tl_perf._correctness_refusal(eq, ["metric|m|value"], 0.2, 0.05, 0.0, 0.0625, "m")
+        self.assertIn("land the fix alone", why)
+        self.assertIsNone(tl_perf._correctness_refusal(eq, ["metric|m|value"], 0.0, 0.05, 0.0, 0.0625, "m"))
+        self.assertIn("incomplete", tl_perf._correctness_refusal(
+            {"equivalent": False, "error": "snapshot missing"}, [], 0.0, 0.05, 0.0, 0.0625, "m"))
 
     def test_census_counts_what_an_lru_cache_holds(self):
         @functools.lru_cache(maxsize=8)

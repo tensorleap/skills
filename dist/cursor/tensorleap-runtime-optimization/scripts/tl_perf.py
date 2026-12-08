@@ -64,6 +64,8 @@ EXIT_RUNTIME_REGRESSION = 12
 EXIT_BATCH_UNSUPPORTED = 13
 
 DEFAULT_OUT = os.path.join("tensorleap", "runtime-optimization")
+# 2: float16 metric/loss inputs, losses one sample at a time (profiles without "format" are 1)
+PROFILE_FORMAT = 2
 DEFAULT_BATCH_SIZES = "1,2,4,8,16,32,64"
 
 # Measurement stability: keep code-loader's usage analytics off the timed path.
@@ -1673,6 +1675,7 @@ def compare_snapshots(base, cur, nondet, rtol, atol):
     # (float16 inputs round small differences away most of the time, not always).
     upstream = {s for f, info in nondet.items() if f.split("|")[0] in ("input", "gt", "prediction")
                 for s in info["samples"]}
+    downstream = {}
     for key, bv in base.items():
         field, sample = key
         if key not in cur:
@@ -1681,6 +1684,7 @@ def compare_snapshots(base, cur, nondet, rtol, atol):
         if field in nondet and sample in set(nondet[field]["samples"]):
             continue
         if sample in upstream and field.split("|")[0] in ("metric", "loss", "visualizer"):
+            downstream.setdefault(field, set()).add(sample)   # judged by distribution below
             continue
         checked += 1
         ok, detail = values_equal(bv, cur[key], rtol, atol)
@@ -1691,6 +1695,16 @@ def compare_snapshots(base, cur, nondet, rtol, atol):
         ok = _within_band(stats, info["run1"], info["run2"], "mean", 0.02) and \
             _within_band(stats, info["run1"], info["run2"], "std", 0.05)
         distribution[field] = {"ok": ok, "baseline": info["run1"], "current": stats}
+    for field, samples in downstream.items():
+        key = field if field not in distribution else "%s (fed a noisy input)" % field
+        # fed a nondeterministic input: within the same allowance as a nondeterministic field,
+        # measured against the baseline's own values for those samples
+        b, stats = field_stats(base, field, samples), field_stats(cur, field, samples)
+        ok = _within_band(stats, b, b, "mean", 0.02) and _within_band(stats, b, b, "std", 0.05)
+        if b is not None and stats is None:
+            ok = False
+        distribution[key] = {"ok": ok, "baseline": b, "current": stats, "fed_a_noisy_input": True,
+                               "samples": len(samples)}
     extra = sorted({f for (f, _s) in cur} - {f for (f, _s) in base})
     equivalent = not mismatched and not missing and all(d["ok"] for d in distribution.values())
     return {"equivalent": equivalent, "checked_values": checked,
@@ -1761,7 +1775,7 @@ def _row_slice(value, j):
 def _run_scored_handlers(integ, handlers, state, rows, inputs, gts, preds, recorder, unsupported,
                          on_output=None):
     """Metrics and losses on one batch, the way the platform's evaluation calls them: their
-    float tensors downcast to float16 (when code-loader can simulate it), each metric on the
+    float tensors downcast to float16 per batch (when code-loader can simulate it), each metric on the
     whole batch, each loss one sample at a time (the engine's CustomLoss.call_by_sample).
     on_output(kind, name, out, row): row is None for a batch output, else the row of a
     one-sample call."""
@@ -1780,13 +1794,14 @@ def _run_scored_handlers(integ, handlers, state, rows, inputs, gts, preds, recor
         call = _metric_caller(integ.loader, kind, name)
         if recorder is not None:
             recorder.set(kind, row_key(state, rows[0][0]), rows=len(rows))
+        # the engine stores the batch's tensors (cast as a whole), then hands each loss one row
+        tensors = {a: downcast(v) for a, v in tensors.items()}
         if kind == "loss":
             calls = [(j, row_ids[j:j + 1], {a: _row_slice(v, j) for a, v in tensors.items()})
                      for j in range(len(rows))]
         else:
             calls = [(None, row_ids, tensors)]
         for row, ids, call_args in calls:
-            call_args = {a: downcast(v) for a, v in call_args.items()}
             with working_dir(integ.root), captured_stdout():
                 out = call(name, ids, integ.states[state], call_args)
             if on_output is not None:
@@ -2357,8 +2372,10 @@ class Census:
         import gc
         import types
         n = sys.getsizeof(fn)
+        own = getattr(fn, "__dict__", None)
         for ref in gc.get_referents(fn):
-            if isinstance(ref, (type, dict, types.FunctionType)):    # the wrapper's own attributes
+            # skip the wrapper's own attributes; walk the cache (a dict when unbounded)
+            if ref is own or isinstance(ref, (type, types.FunctionType)):
                 continue
             n += self.size(ref, "%s<lru_cache>" % path, depth + 1)
         return n
@@ -2876,8 +2893,19 @@ def _delta(d, a, b):
     return d[a] - d[b] if d.get(a) is not None and d.get(b) is not None else None
 
 
-_IMPORT_PROBE = """import json, resource, sys, time
-m = lambda: resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (2 ** 20 if sys.platform == "darwin" else 2 ** 10)
+_IMPORT_PROBE = """import json, os, subprocess, sys, time
+def m():   # current RSS in MB (not the peak: an import's temporaries are freed again)
+    try:
+        import psutil
+        return psutil.Process().memory_info().rss / 2 ** 20
+    except ImportError:
+        pass
+    try:
+        with open("/proc/self/statm") as fh:
+            return int(fh.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 2 ** 20
+    except (OSError, ValueError):
+        return int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(os.getpid())])) / 1024
+m()
 for k in %r:
     try:
         __import__(k)
@@ -3087,6 +3115,10 @@ def cmd_profile(args):
             shutil.rmtree(baseline_dir)
         if os.path.exists(os.path.join(out, "accepted.json")):
             os.remove(os.path.join(out, "accepted.json"))   # gains restart from the new baseline
+        if os.path.exists(os.path.join(out, "correctness.json")):
+            # fixes before this baseline are part of it now; kept apart for the report
+            os.replace(os.path.join(out, "correctness.json"),
+                       os.path.join(out, "correctness-before-run%s.json" % os.path.basename(run_dir)))
         shutil.copytree(run_dir, baseline_dir,
                         ignore=shutil.ignore_patterns("vis_payload.npz", "snapshot_repeat"))
         if first_baseline:
@@ -3128,6 +3160,7 @@ def _assemble_profile(args, run_dir, entry, batch_size, floor, workers, nondet):
                    "vis_samples": args.vis_samples, "diagnose_samples": args.diagnose_samples,
                    "snapshot_samples_per_state": args.snapshot_samples,
                    "order": "server-default (random order)"},
+        "format": PROFILE_FORMAT,
         "code_loader": (code_loader_info() or {}).get("version"),
         "float16_simulation": float16_simulation_info(),
         "load": {"start": getattr(args, "load_start", None), "end": load_info()},
@@ -3315,9 +3348,36 @@ def code_total(p, costs, visualized):
     return expected_total(p, costs, visualized) - model_total(p, costs)
 
 
+def _field_handler(field):
+    """'metadata|scan_position|value' -> 'scan_position' (the handler a snapshot field belongs to)."""
+    parts = field.split(" ")[0].split("|")
+    return parts[1] if len(parts) > 1 else parts[0]
+
+
+def _correctness_refusal(eq, changed, gain, min_gain, mem_drop, mem_needed, fields):
+    """Why `--correctness-fix` may not accept this run, or None. It keeps a bug fix, never a
+    speed or memory change that also changes outputs: such a change must land alone."""
+    if eq.get("error") or eq.get("missing"):
+        return "the equivalence check is incomplete (%s): re-run `tl_perf profile`" % (
+            eq.get("error") or "missing: %s" % ", ".join(eq["missing"][:3]))
+    if eq.get("equivalent"):
+        return None
+    if gain >= min_gain or (mem_needed and mem_drop >= mem_needed):
+        return ("the outputs changed AND the run got faster or smaller: land the fix alone first, "
+                "then measure the speed or memory change separately")
+    if not fields:
+        return ("the outputs changed (%s): declare the outputs the fix is meant to change with "
+                "--fields <handler>[,<handler>...]" % ", ".join(changed[:6]))
+    declared = {f.strip() for f in fields.split(",") if f.strip()}
+    extra = [f for f in changed if f not in declared and _field_handler(f) not in declared]
+    if extra:
+        return "outputs changed beyond the declared --fields: %s" % ", ".join(extra[:6])
+    return None
+
+
 def cmd_compare(args):
-    """Equivalence against the ORIGINAL baseline (every step stays lossless relative to the
-    start); gain and memory against the last ACCEPTED run (so each change must earn its own
+    """Equivalence against the ORIGINAL baseline, or the last output-changing correctness fix
+    (every step stays lossless relative to it); gain and memory against the last ACCEPTED run (so each change must earn its own
     gain — after one big win, a useless or slower change must not ride on it). An exit 0
     makes the current run the new accepted reference."""
     out = out_dir(args)
@@ -3357,7 +3417,13 @@ def cmd_compare(args):
     eq_p = _read_json(os.path.join(eq_dir, "profile.json")) or base_p
     f16 = [((p.get("float16_simulation") or {}).get("active")) for p in (eq_p, cur_p)]
     f16_warning = None
-    if f16[0] != f16[1]:
+    formats = [p.get("format", 1) for p in (eq_p, cur_p)]
+    if formats[0] != formats[1]:
+        f16_warning = ("the baseline was profiled by an older tl_perf (profile format %d, this run %d: "
+                       "metrics and losses are now run as the platform runs them); outputs can differ for "
+                       "that reason alone: re-take the baseline (`tl_perf profile --set-baseline` on the "
+                       "original code)" % tuple(formats))
+    elif f16[0] != f16[1]:
         f16_warning = ("the baseline's metrics and losses ran on %s, this run's on %s: their outputs can "
                        "differ for that reason alone; re-take the baseline (`tl_perf profile --set-baseline` "
                        "on the original code)" % tuple("float16" if a else "float32" for a in f16))
@@ -3420,11 +3486,16 @@ def cmd_compare(args):
         # A correctness fix is kept for what it fixes, not for a gain: whatever the verdict
         # would have been, it is accepted with its reason, so `restore` keeps it. One that
         # changes outputs is listed apart in the report for a person to check.
+        changed = sorted((eq.get("mismatched_fields") or {}).keys()) + \
+            sorted(f for f, d in (eq.get("nondeterministic_fields") or {}).items() if not d.get("ok"))
+        refuse = _correctness_refusal(eq, changed, gain, args.min_gain, mem_drop, mem_needed, args.fields)
+        if refuse:
+            print("tl_perf compare --correctness-fix: not accepted: %s" % refuse, file=sys.stderr)
+            return EXIT_BLOCKER
         correctness = {"run": cur_dir, "reason": args.correctness_fix.strip(),
                        "verdict_without_it": code,
                        "outputs_changed": not eq.get("equivalent"),
-                       "changed_fields": sorted((eq.get("mismatched_fields") or {}).keys()) +
-                       list(eq.get("missing") or []),
+                       "changed_fields": changed, "declared_fields": args.fields,
                        "code_change": -gain, "memory_change": mem_increase,
                        "date": time.strftime("%Y-%m-%d %H:%M")}
         code = EXIT_OK
@@ -3784,12 +3855,15 @@ def cmd_score(args):
     unused_names = {f["path"] for f in um.get("findings") or []
                     if f["class"] == "M1" and f.get("variant", "unused") == "unused"}
     for g in um.get("import_groups") or []:
-        if g.get("seconds") and set(g["packages"]) <= unused_names:
+        unused_here = sorted(set(g["packages"]) & unused_names)
+        if g.get("seconds") and unused_here:
             name = " + ".join(g["packages"])
+            lazy = sorted(set(g["packages"]) - unused_names)
             add("startup", "startup:import:%s" % name, {"kind": "startup", "name": "import %s" % name,
                                                          "per_sample_mean_seconds": g["seconds"]}, 1)
             c = candidates[-1]
-            c["evidence"] = ["unused packages that load each other: remove them together",
+            c["evidence"] = ["packages that load each other: remove %s%s, in one change" % (
+                                 ", ".join(unused_here), "; make lazy %s" % ", ".join(lazy) if lazy else ""),
                              "importing them takes %s s per worker process" % g["seconds"]]
             c["confidence"], c["priority"] = 0.8, c["expected_seconds"] * 0.8
     candidates.sort(key=lambda c: -c["priority"])
@@ -4186,6 +4260,16 @@ def _first_sentence(text, n=110):
     return s + " …"
 
 
+def _correctness_log(out):
+    """Every correctness fix accepted: the current log and those archived by --set-baseline."""
+    import glob
+    log = []
+    for path in sorted(glob.glob(os.path.join(out, "correctness-before-run*.json"))) + \
+            [os.path.join(out, "correctness.json")]:
+        log += _read_json(path) or []
+    return log
+
+
 def accepted_profile(out):
     """The profile of the last accepted run (compare exit 0), else the baseline's, else the
     latest — never a run compare rejected and `restore` undid."""
@@ -4206,7 +4290,7 @@ def _report_context(doc, out):
             "floor": _read_json(os.path.join(out, "floor.json")) or {},
             "fit": _read_json(os.path.join(out, "fit.json")) or {},
             "before": before, "after": after, "visualized": doc.get("visualized_samples"),
-            "correctness": _read_json(os.path.join(out, "correctness.json")) or [],
+            "correctness": _correctness_log(out),
             "memory_status": (doc.get("memory") or {}).get("status") or
             (((_read_json(os.path.join(out, "score.json")) or {}).get("memory") or {}).get("status"))}
 
@@ -4788,6 +4872,9 @@ def build_parser():
     p.add_argument("--correctness-fix", default=None, metavar="REASON",
                    help="keep this change as a correctness fix whatever the verdict (no gain, changed "
                         "outputs): records the reason; output changes are listed in the report")
+    p.add_argument("--fields", default=None, metavar="HANDLERS",
+                   help="with --correctness-fix: the outputs the fix is meant to change (handler names or "
+                        "snapshot fields, comma-separated); required when outputs change")
     p.set_defaults(func=cmd_compare)
 
     p = sub.add_parser("restore", parents=[common],

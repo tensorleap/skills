@@ -60,7 +60,9 @@ model's time is reported apart, next to the Phase 5 options that could change it
 **Metrics and losses are measured as the platform runs them:** their float inputs downcast to
 float16 the way the engine stores them (code-loader's float16 simulation, 1.0.202 or later;
 `profile` says when the installed code-loader lacks it, and then the snapshot and timings are
-float32 ones), and every loss called one sample at a time, as the evaluation calls it.
+float32 ones), and every loss called one sample at a time, as the evaluation calls it. So
+`profile` never hands a loss a batch: a loss that is wrong on a batch shows only in `fit`'s
+batch check (Phase 1).
 
 For memory, the unit is the **user-code footprint of one worker process**: what the
 integration's own code holds — imported libraries, module globals, the preprocess result,
@@ -141,7 +143,7 @@ poetry run python scripts/tl_perf.py <subcommand> [options]
 | `fit` | per-sample tensor size, rows per state, **measured** model memory per batch size, recommended batch size, and whether every metric/loss accepts a batch | `fit.json` |
 | `profile` | every wired component, run the way Tensorleap runs it (fresh processes per pass: generation, sorted-order what-if, visualizers, diagnostics, output snapshot, **user-code memory**), including the element-instance encoders when the integration registers them; the first run becomes the equivalence **baseline** | `runs/NNN/profile.json`, `runs/NNN/memory.json`, `profile.json`, `baseline/` |
 | `score` | ranks candidates of the **last accepted run** (else the baseline; never a rejected run): expected seconds removable × confidence, with evidence and each one's share of the integration-code time; always triages memory (GREEN / AMBER / RED) and ranks **memory candidates** (`--objective memory` lists them first) | `score.json` |
-| `compare` | latest run: output equivalence vs the **baseline**; gain in **integration-code time** and memory vs the **last accepted run** (exit 0 makes it the new reference). `--objective memory` judges a memory fix: footprint drop, code time within the triage tolerance. `--correctness-fix "<reason>"` keeps a bug fix whatever the verdict (see Phase 4) | `runs/NNN/compare.json`, `correctness.json` |
+| `compare` | latest run: output equivalence vs the **baseline** (or the last output-changing correctness fix); gain in **integration-code time** and memory vs the **last accepted run** (exit 0 makes it the new reference). `--objective memory` judges a memory fix: footprint drop, code time within the triage tolerance. `--correctness-fix "<reason>"` keeps a bug fix whatever the verdict (see Phase 4) | `runs/NNN/compare.json`, `correctness.json` |
 | `report` | renders your `report.json` into `report.md` and the published `report.html` (one self-contained page): Part 1 offline, Part 2 online (only after an approved diagnostics run) | `report.md`, `report.html` |
 | `online collect` / `analyze` | Phase 6B only: follow the diagnostics run and keep its logs; stable-window statistics, bottleneck, offline-vs-online | `online/` |
 
@@ -386,9 +388,12 @@ kept at a runtime cost, a runtime fix rejected because it grew memory — for th
             float16 NaN, a loss wrong on a batch) is kept for what it fixes, not for a gain:
             `tl_perf compare --correctness-fix "<what was wrong, and the evidence>"`
             accepts it whatever the verdict, saves it like any accepted fix (`restore`
-            keeps it), and records it in correctness.json. If its outputs changed, the
-            report lists it for a person to check, and later changes are compared with
-            its outputs. Never use it to keep a speed or memory change.
+            keeps it), and records it in correctness.json. If its outputs changed, name
+            the outputs it is meant to change: `--fields <handler>[,<handler>]`; any other
+            changed output refuses it. The report lists it for a person to check, and
+            later changes are compared with its outputs. It refuses a run whose outputs
+            changed AND that got faster or smaller: land the fix alone, then measure the
+            speed change on its own. Never use it to keep a speed or memory change.
 
 STOP when no candidate is worth it, or every worth-it candidate had 3 attempts without a
 kept fix. After every kept fix the ranking changes — the next limit is often something
