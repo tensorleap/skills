@@ -42,7 +42,7 @@
       "name": "optimization",
       "source": "./dist/claude/optimization",
       "description": "Tensorleap's AI-assistant skills for measuring and optimizing integration runtime: model inference floor, component-level profiling, lossless fixes with equivalence checks, and a bottleneck report.",
-      "version": "0.1.9",
+      "version": "0.1.10",
       "author": {
         "name": "Tensorleap"
       },

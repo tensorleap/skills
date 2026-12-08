@@ -317,6 +317,16 @@ def _state_name(state):
     return getattr(state, "name", str(state))
 
 
+def _instance_row_ids(loader, state):
+    """Ids of a state's element-instance rows (`<parent>_<k>`). They are not samples of their
+    own: the engine builds each one from its parent with get_sample(parent, instance_id=k)."""
+    try:
+        resp = loader._preprocess_result()[state]
+    except Exception:
+        return set()
+    return set(getattr(resp, "instance_to_sample_ids_mappings", None) or {})
+
+
 def _flat_ids(ids):
     if ids and isinstance(ids[0], (list, tuple)):
         return [sid for group in ids for sid in group]
@@ -349,7 +359,8 @@ class Integration:
                     ids = list(ids)
                     self.grouped = self.grouped or bool(ids and isinstance(ids[0], (list, tuple)))
                     name = _state_name(state)
-                    self.sample_ids[name] = _flat_ids(ids)
+                    rows = _instance_row_ids(self.loader, state)
+                    self.sample_ids[name] = [i for i in _flat_ids(ids) if i not in rows]
                     self.states[name] = state
         self.log = buf.getvalue()
         return self
@@ -388,7 +399,8 @@ class Integration:
             if ids and isinstance(ids[0], (list, tuple)):
                 self.grouped = True
                 self.groups[name] = [list(g) for g in ids]
-            self.sample_ids[name] = _flat_ids(ids)
+            rows = _instance_row_ids(self.loader, state)
+            self.sample_ids[name] = [i for i in _flat_ids(ids) if i not in rows]
         self.log = buf.getvalue()
         return self
 
@@ -909,6 +921,117 @@ def iter_registry():
         yield h, "visualizer", h.visualizer_handler_data.name
     if getattr(sc, "custom_latent_space", None) is not None:
         yield sc.custom_latent_space, "custom_latent_space", "custom_latent_space"
+    for h in getattr(sc, "instance_masks", None) or []:      # tensorleap_instances_masks_encoder
+        yield h, "instance_mask", h.name
+    fp = getattr(sc, "false_positive_instances", None)       # tensorleap_false_positive_instances_encoder
+    if fp is not None:
+        yield fp, "false_positive", fp.name
+
+
+# --------------------------------------------------------------------------- #
+# Element instances: the masks encoders and the false-positive encoder, profiled only
+# when the integration registers them, on every state (unlabeled included).
+# --------------------------------------------------------------------------- #
+
+def instance_encoders():
+    """(masks encoders registered?, false-positive encoder registered?)"""
+    from code_loader.inner_leap_binder import global_leap_binder
+    sc = global_leap_binder.setup_container
+    return bool(getattr(sc, "instance_masks", None)), getattr(sc, "false_positive_instances", None) is not None
+
+
+def instance_count(integ, state, sid):
+    """Element instances of one sample, from the preprocess result (0 when it has none)."""
+    resp = integ.loader._preprocess_result()[integ.states[state]]
+    mapping = getattr(resp, "sample_ids_to_instance_mappings", None) or {}
+    ids = mapping.get(sid)
+    if ids is None:
+        ids = mapping.get(str(sid))
+    return len(ids or [])
+
+
+class InstanceOutputs:
+    """What the instance encoders return: count, bytes, and each (shape, dtype) seen. A mask
+    held as more than one H x W grid, or in a wider dtype than it needs, shows here."""
+
+    def __init__(self):
+        self.out = {}
+
+    def add(self, kind, instances):
+        import numpy as np
+        e = self.out.setdefault(kind, {"calls": 0, "instances": 0, "mask_bytes": 0, "shapes": {}})
+        e["calls"] += 1
+        for inst in instances or []:
+            if inst is None:
+                continue
+            e["instances"] += 1
+            mask = getattr(inst, "mask", None)
+            if mask is None:
+                continue
+            a = np.asarray(mask)
+            e["mask_bytes"] += int(a.nbytes)
+            key = "%s %s" % (tuple(a.shape), a.dtype)
+            e["shapes"][key] = e["shapes"].get(key, 0) + 1
+
+    def summary(self, n_rows):
+        out = {}
+        for kind, e in self.out.items():
+            out[kind] = dict(e, mask_bytes_per_sample=e["mask_bytes"] / n_rows if n_rows else None,
+                             instances_per_sample=e["instances"] / n_rows if n_rows else None)
+        return out
+
+
+def run_instance_masks(integ, state, sid):
+    """Every instance row of one sample, built the way the evaluation builds it:
+    get_sample(state, parent, instance_id=k), which runs the parent's encoders again plus the
+    masks encoders for instance k. Returns the instances' ElementInstance objects."""
+    out = []
+    for k in range(instance_count(integ, state, sid)):
+        with working_dir(integ.root), captured_stdout():
+            row = integ.loader.get_sample(integ.states[state], sid, instance_id=k)
+        out.extend((getattr(row, "instance_masks", None) or {}).values())
+    return out
+
+
+def prediction_dict(integ, preds):
+    """Predictions keyed the way the engine hands them to the false-positive encoder."""
+    try:
+        names = list(integ.loader.get_prediction_names_in_order())
+    except Exception:
+        names = []
+    if len(names) != len(preds):
+        names = ["prediction_%d" % k for k in range(len(preds))]
+    return dict(zip(names, preds))
+
+
+def engine_mask(mask):
+    """An instance mask as the engine keeps it: one 2-D boolean grid, `mask > 0`, channels
+    collapsed with any() (engine: utils/mathpy/mask_resize._to_2d_bool). Two masks that give
+    the same grid are the same output, whatever dtype or float values they were returned in."""
+    import numpy as np
+    a = np.asarray(mask)
+    if a.ndim == 3:
+        return np.any(a > 0, axis=int(np.argmin(a.shape)))
+    return a > 0
+
+
+def instance_record(inst):
+    """An ElementInstance as the engine reads it, for the equivalence snapshot."""
+    if inst is None:
+        return None
+    return {"name": inst.name,
+            "mask": None if getattr(inst, "mask", None) is None else engine_mask(inst.mask),
+            "instance_metadata": getattr(inst, "instance_metadata", None),
+            "instance_metrics": getattr(inst, "instance_metrics", None),
+            "score": getattr(inst, "score", None),
+            "matched_gt": getattr(inst, "matched_gt", None)}
+
+
+def run_false_positives(integ, state, row_ids, preds):
+    """The false-positive encoder on one batch, after inference: one list per sample."""
+    with working_dir(integ.root), captured_stdout():
+        return integ.loader.get_false_positive_instances(integ.states[state], list(row_ids),
+                                                         prediction_dict(integ, preds))
 
 
 def _user_function(fn, root, depth=0):
@@ -1713,6 +1836,8 @@ def _generate(plan, result, metrics):
     step = max(1, len(all_rows) // max(1, plan.get("vis_samples", 0) or 1))
     vis_keys = set(all_rows[::step][:plan.get("vis_samples", 0)]) if do_metrics else set()
     payload, payload_rows, unsupported = {}, [], {}
+    has_masks, has_fp = instance_encoders()
+    inst_out = InstanceOutputs()
     gen_times, inference = [], []   # (seconds, rows, warm-up?)
     warm_key = None
     rss_start = current_rss_gb()
@@ -1732,6 +1857,10 @@ def _generate(plan, result, metrics):
             sample = fetch(integ, state, sid)
             gen_times.append(((time.perf_counter() - t0), n, warm))
             rows.extend(sample_rows(sample, sid))
+            if has_masks:
+                recorder.set("instances", key, rows=n)
+                for one in (sid if isinstance(sid, list) else [sid]):
+                    inst_out.add("instance_masks", run_instance_masks(integ, state, one))
         warm_chunk = row_key(state, rows[0][0]) == warm_key
         if plan.get("max_seconds") and time.perf_counter() - t_start > plan["max_seconds"]:
             result["truncated"] = True
@@ -1746,6 +1875,11 @@ def _generate(plan, result, metrics):
         t0 = time.perf_counter()
         preds = run_model(lm, specs, [inputs[name] for name in feed])
         inference.append((time.perf_counter() - t0, len(rows), warm_chunk))
+        if has_fp:
+            recorder.set("instances", row_key(state, rows[0][0]) if not warm_chunk else warm_key,
+                         rows=len(rows))
+            for found in run_false_positives(integ, state, [r[0] for r in rows], preds):
+                inst_out.add("false_positive", found)
         metrics.run(state, [r[0] for r in rows], inputs, gts, preds)
         for j, r in enumerate(rows):
             if row_key(state, r[0]) not in vis_keys:
@@ -1767,6 +1901,12 @@ def _generate(plan, result, metrics):
         "per_sample_seconds": percentiles([t / n for t, n in steady]),
         "handlers": handler_stats(recorder, ("generation",), n_rows, exclude),
     }
+    if has_masks or has_fp:
+        # Profiled only when registered. The masks run per instance during generation; the
+        # false-positive encoder per sample after inference (it needs the predictions).
+        result["instances"] = {"samples": n_rows,
+                               "handlers": handler_stats(recorder, ("instances",), n_rows, exclude),
+                               "outputs": inst_out.summary(sum(n for _, n, _ in gen_times))}
     if do_metrics:
         steady_inf = [(t, n) for t, n, w in inference if not w] or [(t, n) for t, n, _ in inference]
         m_rows = sum(n for _, n in steady_inf)
@@ -1884,6 +2024,7 @@ def worker_snapshot(plan, result):
     feed = None
     snap = Snapshot()
     unsupported = {}
+    has_masks, has_fp = instance_encoders()
     selection = snapshot_selection(integ, plan["samples_per_state"])
     for state, chunk in chunks(selection, plan["batch_size"]):
         rows = []
@@ -1897,6 +2038,9 @@ def worker_snapshot(plan, result):
                 snap.put("gt", name, i, arr)
             for name, value in r[3].items():
                 snap.put("metadata", name, i, value)
+            if has_masks:
+                for k, inst in enumerate(run_instance_masks(integ, state, r[0])):
+                    snap.put("instance_mask", str(k), i, instance_record(inst))
         inputs, gts = _stack(rows, 1), _stack(rows, 2)
         if feed is None:
             feed = model_feed_names(specs, model_inputs, rows[0][1])
@@ -1904,6 +2048,11 @@ def worker_snapshot(plan, result):
         for k, p in enumerate(preds):
             for j, i in enumerate(idx):
                 snap.put("prediction", str(k), i, p[j])
+        if has_fp:
+            for i, found in zip(idx, run_false_positives(integ, state, [r[0] for r in rows], preds)):
+                snap.put("false_positive", "count", i, None if found is None else len(found))
+                for k, inst in enumerate(found or []):
+                    snap.put("false_positive", str(k), i, instance_record(inst))
 
         def keep(kind, name, out, idx=idx):
             for j, i in enumerate(idx):
@@ -2422,12 +2571,16 @@ def worker_memory(plan, result):
     rec = MemRecorder()
     instrument_registry(rec)
     _, handlers = mapping_info()
+    has_masks, has_fp = instance_encoders()
     selection = select_samples(integ, plan["samples_per_state"], plan["seed"], "random")
     trace, n_rows = [], 0
     step = max(1, len(selection) // 50)
     prof.start("generation")
     for i, (state, sid) in enumerate(selection):
         fetch(integ, state, sid)                  # result dropped: hold nothing
+        if has_masks:                             # instance rows: built per instance, also dropped
+            for one in (sid if isinstance(sid, list) else [sid]):
+                run_instance_masks(integ, state, one)
         n_rows += entry_rows(sid)
         if i % step == 0 or i == len(selection) - 1:
             trace.append((n_rows, rss_now_gb()))
@@ -2453,6 +2606,8 @@ def worker_memory(plan, result):
                 preds = [np.stack([r["pred"][str(k)] for r in rows]) for k in range(len(rows[0]["pred"]))]
                 _run_scored_handlers(integ, handlers, state, [(rid,) for _, rid in batch],
                                      inputs, gts, preds, None, unsupported)
+                if has_fp:
+                    run_false_positives(integ, state, [rid for _, rid in batch], preds)
                 del rows, inputs, gts, preds
 
     def run_visualizers(rows_idx):
@@ -2493,6 +2648,9 @@ def worker_memory(plan, result):
         rec.phase = "generation"
         for state, sid in selection[:plan.get("trace_samples", 20)]:
             fetch(integ, state, sid)
+            if has_masks:
+                for one in (sid if isinstance(sid, list) else [sid]):
+                    run_instance_masks(integ, state, one)
         trace_idx = all_idx[:min(len(all_idx), max(2 * (plan.get("batch_size") or 1), 8))]
         if trace_idx:
             rec.phase = "metrics"
@@ -2861,6 +3019,7 @@ def _assemble_profile(args, run_dir, entry, batch_size, floor, workers, nondet):
         "generation": gen.get("generation"),
         "generation_sorted_what_if": (workers.get("generate_sorted") or {}).get("generation"),
         "inference": gen.get("inference"),
+        "instances": gen.get("instances"),
         "metrics": gen.get("metrics"),
         "visualizers": vis.get("visualizers"),
         "diagnostics": {"server_order": diag("diagnose"), "sorted_what_if": diag("diagnose_sorted")},
@@ -2902,6 +3061,13 @@ def _print_profile(p, baseline_set, baseline_dir):
     if (p.get("metrics") or {}).get("handlers"):
         print("  metrics + loss:")
         _print_handler_table(p["metrics"]["handlers"], "sample")
+    if (p.get("instances") or {}).get("handlers"):
+        print("  element instances (masks per instance, false positives after inference):")
+        _print_handler_table(p["instances"]["handlers"], "sample")
+        for kind, o in sorted(((p["instances"].get("outputs")) or {}).items()):
+            print("    %s: %.1f instances and %.2f MB of masks per sample; mask shape, dtype: %s" % (
+                kind, o.get("instances_per_sample") or 0, (o.get("mask_bytes_per_sample") or 0) / 2 ** 20,
+                ", ".join("%s x%d" % kv for kv in sorted(o.get("shapes", {}).items()))))
     if p.get("visualizers"):
         v = p["visualizers"]
         print("  visualizers per visualized sample: mean %s (n=%d, fresh process)" % (
@@ -2988,6 +3154,7 @@ def pipeline_costs(p):
         "generation": ((p.get("generation") or {}).get("per_sample_seconds") or {}).get("mean", 0.0),
         "inference": (p.get("inference") or {}).get("per_sample_mean_seconds") or 0.0,
         "metrics": total("metrics"),
+        "instances": total("instances"),
         "visualizers": ((p.get("visualizers") or {}).get("per_sample_seconds") or {}).get("mean", 0.0),
     }
 
@@ -3001,8 +3168,8 @@ def startup_seconds(p):
 def expected_total(p, costs, visualized):
     n = sum((p.get("dataset") or {}).get("state_lengths", {}).values())
     nv = visualized or n
-    return startup_seconds(p) + n * (costs["generation"] + costs["inference"] + costs["metrics"]) + \
-        nv * costs["visualizers"]
+    return startup_seconds(p) + n * (costs["generation"] + costs["inference"] + costs["metrics"] +
+                                     costs.get("instances", 0.0)) + nv * costs["visualizers"]
 
 
 def cmd_compare(args):
@@ -3375,6 +3542,8 @@ def cmd_score(args):
         add("generation", key, h, n)
     for key, h in ((p.get("metrics") or {}).get("handlers") or {}).items():
         add("metrics" if h.get("kind") == "metric" else "loss", key, h, n)
+    for key, h in ((p.get("instances") or {}).get("handlers") or {}).items():
+        add("instances", key, h, n)
     for key, h in ((p.get("visualizers") or {}).get("handlers") or {}).items():
         add("visualizers", key, h, nv)
     startup = (p.get("startup") or {}).get("stats") or {}
@@ -3400,7 +3569,8 @@ def cmd_score(args):
 
     totals = {"generation": costs["generation"] * n, "inference": costs["inference"] * n
               if costs["inference"] else (t_inf or 0) * n,
-              "metrics": costs["metrics"] * n, "visualizers": costs["visualizers"] * nv,
+              "metrics": costs["metrics"] * n, "instances": costs["instances"] * n,
+              "visualizers": costs["visualizers"] * nv,
               "startup": startup.get("mean", 0.0)}
     grand = sum(totals.values()) or 1.0
     budget_gb, budget_source = memory_budget(args.memory_gb)
