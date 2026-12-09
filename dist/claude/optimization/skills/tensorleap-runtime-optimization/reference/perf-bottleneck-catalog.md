@@ -272,6 +272,24 @@ diagnostics `reads` and `repeated_calls`), `score.json` (ratio to inference, evi
 - **Verify:** `compare` bit-identical — reordering float operations can change results, so
   only reorders that are exact (per-channel, integer-domain) qualify.
 
+## X. Integer labels shipped as float32 ground truth
+
+- **Signal:** `fit.json` `per_sample_tensor_bytes` is dominated by a ground truth whose
+  setup `dtype` is float32 (`setup_summary` lists it), and its values are whole numbers
+  (class indices, a segmentation map). Each sample carries 4 bytes per label value through
+  the platform's sample store, its shared disk and the metrics side.
+- **Static tell:** a GT encoder ending in `.astype(np.float32)` on labels that are already
+  integers (often uint8 on disk).
+- **Fix** (code-loader ≥ 1.0.226; below that, GT must be float32): return the smallest
+  integer type that holds the labels, usually `uint8` (a quarter of the bytes). The loss,
+  metrics and visualizers then receive that dtype, so check each one casts before float
+  math (`gt.astype(np.float32)`, or `.astype(np.int64)` to index); `1 - gt` or `gt + 1` on
+  uint8 wraps. A Tensorleap server without support casts the GT back to float32, which is
+  still correct.
+- **Verify:** `compare` bit-identical: losses and metrics must not change.
+- **Don't:** narrow labels that are not whole numbers, or values outside the type's range
+  (255 is the top of uint8; an ignore index of -1 needs int8/int16).
+
 ---
 
 # Memory classes (user-code footprint per worker)
