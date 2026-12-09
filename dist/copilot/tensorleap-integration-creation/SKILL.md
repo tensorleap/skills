@@ -259,7 +259,7 @@ the end; you lose the ability to tell which change caused which failure.
 ```
 1. RUN     ~/.copilot/skills/tensorleap-integration-creation/scripts/run_integration.sh
            (runs `leap_integration.py` at the repo root through the project env —
-            `poetry run` by default, or set `TL_PY` — from the repo root;
+            `poetry run` by default, or `--python <interpreter>` — from the repo root;
             the exit-status table only prints when the entry file is named
             exactly leap_integration.py)
 
@@ -532,9 +532,12 @@ order:
      tooling — `poetry` if it ships `pyproject.toml` + `poetry.lock`, `uv` if
      `uv.lock`, `conda` if `environment.yml`, otherwise a plain `venv` + `pip` on its
      `requirements.txt`. Confirm with the user; do **not** silently assume poetry.
-     Use the agreed environment for every command below; the bundled scripts default
-     to `poetry run …`, so set `TL_PY=<path-to-python>` to point them at a different
-     interpreter.
+     Use the agreed environment for every command below; `run_integration.sh` defaults
+     to `poetry run …`, so pass `--python <path-to-python>` to point it at a different
+     interpreter, e.g. `~/.copilot/skills/tensorleap-integration-creation/scripts/run_integration.sh --python .venv/bin/python`.
+     Write the flag, not a `TL_PY=<path>` prefix: an assistant that asks before
+     shell commands can't remember a command that starts with a variable
+     assignment, so the user is asked on every run of the loop.
    - **Learn the customer's KPIs** (for the `kpi` metric, see **KPIs** under
      Optional surfaces). Read them from the repo first: its evaluation or test
      script, notebooks, the results in its README, the `metrics=` it trains
@@ -738,6 +741,16 @@ isn't obvious. The highest-frequency ones:
   `leap …` command. To keep or
   filter the output, redirect it to a file (`> leap.log 2>&1`, as the push does)
   and read the file in a separate step.
+- **Keep the user's approvals few.** Some assistants (VS Code with Copilot is
+  one) ask the user before a shell command unless a rule the user saved covers
+  it. They can save a rule for `leap`, for a script path or for the project's
+  interpreter; they ask every time for `python3 -c …`, for a patch typed as a
+  heredoc and for a write outside the project. So: create and change files
+  (the integration code, `leap.yaml`, `requirements.txt`) with your
+  file-editing tools, not from the shell (`cat > f <<EOF`, `python - <<EOF`,
+  `sed -i`); keep logs and work files in the project folder, never in `/tmp`;
+  and run each bundled script the way this skill writes it, with no shell
+  variable holding its path.
 - **Never alter the user's source data** — original data files are immutable:
   never edit, overwrite, or delete them where they live. Copying data
   elsewhere (e.g. into the Tensorleap mounted data volume) and writing derived

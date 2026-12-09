@@ -47,6 +47,24 @@ it is Claude Code or Cursor, and the leap CLI's device id and, once signed in,
 the Tensorleap user id; no code, paths or data; `TL_DISABLE_ANALYTICS=1` turns
 it off).
 
+**Keep the user's approvals few.** Some assistants (VS Code with Copilot is
+one) ask the user before a shell command unless a rule the user saved covers
+it. They cannot save a rule for Python typed into the command line
+(`python3 -c …`, `python3 - <<EOF`) or for a file outside the project, so
+each of those asks again. Work this way in every assistant:
+
+- Read the export's files (`insights.json`, `top_panel.json`, the output of
+  `summarize`, the images) with your file-reading tool.
+- Keep every work file at the top level of the export directory
+  (`tensorleap-analysis/<version>/`; a re-export deletes only what it wrote,
+  the `insight_*` folders included) and write it with your file-editing
+  tool. Never use `/tmp`.
+- For a calculation that `summarize` and `tl_query` don't give, keep one
+  script there (`scratch.py`), change it with your file-editing tool, and run
+  it with the same command every time:
+  `python3 tensorleap-analysis/<version>/scratch.py`. One command can be
+  approved once; a new snippet each time cannot.
+
 ## Step 1: Preflight
 
 Run `bash scripts/self_update.sh` first. It moves the skills to the
@@ -410,7 +428,12 @@ what they will see. Viewing happens at two levels:
   **roughly how many distinct scenes / settings / subjects the set
   represents** (a plain visual judgment, no ids, no metadata), the best
   candidates for the card with captions, and any content that contradicts a
-  human-readable label. What comes back is an input to your analysis, never
+  human-readable label. Put the list of files to open, in rank order with
+  what each sample's labels say, in the agent's prompt, or in a file you
+  write at the top level of the export directory, and tell the agent to open
+  files with its file-reading tool only and to run no shell commands: a
+  viewing agent that prints a work file with `python3 -c` makes the user
+  approve every line. What comes back is an input to your analysis, never
   text you paste into the report.
 - **Proof, local.** **Coverage rule: before the card is final, you have
   viewed every sample that ships on it, visible and folded.** A reader can
