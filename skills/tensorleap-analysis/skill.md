@@ -11,7 +11,7 @@ description: >
   report to the project's Reports tab, with evidence, the samples behind
   each finding, and concrete action items for an ML engineer.
 group: tensorleap
-version: 0.6.4
+version: 0.6.5
 globs: ["leap.yaml"]
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -80,6 +80,17 @@ each of those asks again. Work this way in every assistant:
   it with the same command every time:
   `python3 tensorleap-analysis/<version>/scratch.py`. One command can be
   approved once; a new snippet each time cannot.
+  - Use that one file for every calculation and every look at the data,
+    including anything you would run with `python3 -c`: change it with your
+    edit tool (replace part of its text or all of it). Never make a second
+    script (`scratch_b.py`, `scratch2.py`, …) and never delete it with `rm`:
+    each new name or deletion asks again.
+  - Run that command alone, exactly as written: nothing before or after it
+    (no `cd … &&`, `;`, `|`, `>`, `cat`, `head` or `ls`). Have the script
+    print everything you need, already trimmed (the first lines, or a
+    summary), so you never need a second command to see its result.
+  - Never `cd` in the terminal, so that relative path keeps working. If the
+    terminal is somewhere else, run `cd` to the project once, on its own.
 
 ## Step 1: Preflight
 
