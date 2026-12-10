@@ -426,7 +426,9 @@ class Integration:
             return None
         return {
             "inputs": [{"name": i.name, "shape": list(i.shape)} for i in setup.inputs],
-            "ground_truths": [{"name": o.name, "shape": list(o.shape)} for o in setup.outputs],
+            # dtype: float32, or the integer type a GT encoder returns (code-loader >= 1.0.226; None before).
+            "ground_truths": [{"name": o.name, "shape": list(o.shape),
+                               "dtype": getattr(o, "dtype", None) or "float32"} for o in setup.outputs],
             "metadata": [m.name for m in setup.metadata],
             "metrics": [m.name for m in getattr(setup, "metrics", [])],
             "custom_losses": [c.name for c in setup.custom_losses],
@@ -438,6 +440,13 @@ class Integration:
     def get_sample(self, state_name, sample_id):
         with working_dir(self.root), captured_stdout():
             return self.loader.get_sample(self.states[state_name], sample_id)
+
+
+def _tensor_bytes(entries):
+    """Bytes of one sample of these setup tensors: float32 unless an entry names its dtype (an
+    integer ground truth, code-loader >= 1.0.226, travels at its own size)."""
+    import numpy as np
+    return sum(np.dtype(e.get("dtype") or "float32").itemsize * int(np.prod(e["shape"])) for e in entries)
 
 
 def find_model_loader():
@@ -4296,10 +4305,7 @@ def cmd_fit(args):
         return EXIT_INVALID_INTEGRATION
     setup = integ.setup_summary()
 
-    def tensor_bytes(entries):
-        return sum(4 * int(np.prod(e["shape"])) for e in entries)
-
-    per_sample_bytes = tensor_bytes(setup["inputs"]) + tensor_bytes(setup["ground_truths"])
+    per_sample_bytes = _tensor_bytes(setup["inputs"]) + _tensor_bytes(setup["ground_truths"])
     instances = _instance_rows(integ)
     rows = {s: n + instances.get(s, 0) for s, n in setup["state_lengths"].items()}
     n_total = sum(rows.values())

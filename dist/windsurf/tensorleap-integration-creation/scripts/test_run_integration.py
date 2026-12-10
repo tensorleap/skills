@@ -19,15 +19,21 @@ OLD_READY = ("Successful!\nAll mandatory parts have been successfully set. If no
              "tensorleap_custom_metric (optional)")
 
 
-def run(output, exit_code, entry="leap_integration.py"):
+def run(output, exit_code, entry="leap_integration.py", python_flag=False):
     with tempfile.TemporaryDirectory() as repo:
         open(os.path.join(repo, entry), "w").close()
         fake_py = os.path.join(repo, "fake_python")
         with open(fake_py, "w") as f:
             f.write("#!/usr/bin/env bash\ncat <<'EOF'\n%s\nEOF\nexit %d\n" % (output, exit_code))
         os.chmod(fake_py, os.stat(fake_py).st_mode | stat.S_IEXEC)
-        env = dict(os.environ, TL_PY=fake_py, TL_DISABLE_ANALYTICS="1")
-        proc = subprocess.run(["bash", SCRIPT, repo, entry], env=env, capture_output=True, text=True)
+        env = dict(os.environ, TL_DISABLE_ANALYTICS="1")
+        env.pop("TL_PY", None)
+        args = [repo, entry]
+        if python_flag:
+            args += ["--python", "./fake_python"]
+        else:
+            env["TL_PY"] = fake_py
+        proc = subprocess.run(["bash", SCRIPT] + args, env=env, capture_output=True, text=True)
         result = [line for line in proc.stdout.splitlines() if line.startswith("RESULT:")]
         return proc.returncode, result[0] if result else "", proc.stdout
 
@@ -67,3 +73,9 @@ def test_clean_exit_without_a_verdict_is_not_called_ready():
     code, result, out = run("hello", 0, entry="my_integration.py")
     assert code == 0, out
     assert result.startswith("RESULT: clean exit, but no readiness verdict was printed"), out
+
+
+def test_python_flag_picks_the_interpreter_without_a_tl_py_prefix():
+    code, result, out = run(NEW_READY, 0, python_flag=True)
+    assert code == 0, out
+    assert result == "RESULT: ready to push. Every mandatory part ran in the integration test.", out
