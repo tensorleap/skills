@@ -12,7 +12,7 @@ description: >
   each action's setup in the data dir's install-notes.md so later upgrades and
   reinstalls reuse that context.
 group: tensorleap
-version: 0.1.18
+version: 0.1.19
 globs: []
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -671,6 +671,14 @@ Until the image phase finishes there is no cluster yet, so this correctly answer
    to open the sign-in page in your browser; if you don't see it, open this link), tell them
    they have 5 minutes to sign in, and wait for that command until it prints
    `Saved credentials`.
+   **After `Saved credentials`** (either way), call `tl_status` once: it connects the
+   Tensorleap tools to the server you just signed in to. Then call `tl_list_projects`. It
+   answers → say nothing about it and go on. It is not among your tools, or the call says
+   the tool is not found → your assistant did not pick up the new tools, even if `tl_status`
+   says they are there: before anything else, tell the user to reload
+   now, with their assistant's step, which keeps this chat (Codex: `/quit`, then
+   `codex resume --last`; Cursor CLI: exit, then `cursor-agent resume`; any other
+   assistant: restart it), and end your turn. No Tensorleap tool at all → skip this check.
    Never ask the user to type `! leap auth login …` into the assistant's prompt: that has no
    keyboard input, so the interactive login dies with `EOF`. On a CLI that answers
    `unknown flag: --non-interactive`, ask the user to run `leap auth login <url>` in their own
