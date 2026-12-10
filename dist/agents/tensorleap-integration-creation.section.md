@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-integration-creation -->
-<!-- Tensorleap skill 'tensorleap-integration-creation' v0.12.2, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-integration-creation' v0.12.3, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
 # Writing a Tensorleap integration
 
 You are authoring `leap_integration.py` (the decorator-based style), not the
@@ -316,6 +316,11 @@ repo root:
 ```
 .tensorleap/scripts/preflight.sh        # CLI defaults to `leap`; set TL_CLI=leapdev to override
 ```
+
+**Under Codex**, run it as `bash <this skill's absolute dir>/.tensorleap/scripts/preflight.sh`,
+exactly that, with nothing before or after it (no `VAR=…`, `cd …`, `&&`, `|` or
+redirection). The rule from `leap mcp config codex` then lets it run outside the sandbox
+without asking; inside the sandbox it cannot reach the server and reports it as down.
 
 It verifies the platform prerequisites that need **no Python environment** (so it
 runs before the project env exists): the CLI is on PATH, which **server topology**

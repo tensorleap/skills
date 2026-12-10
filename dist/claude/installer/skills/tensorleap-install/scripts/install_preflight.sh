@@ -179,7 +179,7 @@ fi
 # Codex only (assistant.sh decides): the rule that lets Codex run leap without asking
 if [ "$(bash "$(dirname "$0")/assistant.sh" 2>/dev/null)" = codex ]; then
   echo "== Codex =="
-  echo "  Optional: leap mcp config codex lets Codex run leap commands without approving each one (it asks first; --codex-allow-leap answers yes)."
+  echo "  Optional: leap mcp config codex lets Codex run leap commands and this preflight without approving each one (it asks first; --codex-allow-leap answers yes)."
 fi
 
 echo
