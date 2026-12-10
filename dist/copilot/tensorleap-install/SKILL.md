@@ -633,6 +633,9 @@ Until the image phase finishes there is no cluster yet, so this correctly answer
 5. CLI auth: **sign the CLI in yourself**, but **don't start the sign-in here: the user
    registers first.** Start it when they come back, or when a command says `Not signed in`.
    Don't look for API keys, passwords or config files, and don't ask the user to run the login.
+   When they come back, whatever they write ("continue", "done"), this sign-in is all you do
+   in that turn. Don't start the integration that the installer's closing lines mention, read
+   its skill or open the repo's files: the user starts it with that prompt.
    1. Start `leap auth login <url> --non-interactive < /dev/null` as a **background** command.
       It tries to open the sign-in page in the user's browser, prints the page's link, and waits
       up to 5 minutes. **VS Code (GitHub Copilot):** run exactly this command with your terminal
@@ -644,7 +647,9 @@ Until the image phase finishes there is no cluster yet, so this correctly answer
    3. **End your turn right after that message.** Don't wait for the login in this turn, poll
       it, or prepare the next step. The login keeps running, and your assistant wakes you when
       it exits. If the user writes first, run `leap auth whoami`.
-   4. When you're woken: `Saved credentials` → go on. `failed to get API key: timeout` (no
+   4. When you're woken: `Saved credentials` → tell the user the CLI is signed in, repeat the
+      installer's Activate line if `leap auth whoami` says the license is not activated, give
+      the integration prompt from its closing lines, and stop there. `failed to get API key: timeout` (no
       sign-in within 5 minutes; nothing is saved) → step 1 again, and send the new link.
 
    **Under Codex**, run it in the **foreground** instead, as the bare command
