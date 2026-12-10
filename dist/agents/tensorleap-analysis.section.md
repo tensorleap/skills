@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-analysis -->
-<!-- Tensorleap skill 'tensorleap-analysis' v0.6.4, generated from skills/tensorleap-analysis/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-analysis' v0.6.5, generated from skills/tensorleap-analysis/skill.md; do not edit here. -->
 # Analyzing Tensorleap results
 
 You produce a report the team reads in the project's Reports tab (plus a
@@ -78,8 +78,9 @@ what it says, then continue. On such a server the analysis and `report.md`
 still work, but the slice runs (Step 3) may fail, and below level 2 the
 report cannot be published (Step 6).
 
-Then call `tl_status`. **If the Tensorleap tools aren't available** (none, or
-only `tl_status`), now or later in this chat, tell the user first and give them
+Then call `tl_status`. When it is the only Tensorleap tool listed, this call
+connects and the other tools appear. **If the Tensorleap tools still aren't
+available after it** (none, or only `tl_status`), now or later in this chat, tell the user first and give them
 the reload step for their assistant: the analysis needs those tools. Then stop. The reload step
 keeps this chat:
 

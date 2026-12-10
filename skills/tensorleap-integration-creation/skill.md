@@ -12,7 +12,7 @@ description: >
   custom Keras layers). Drives a progressive author -> run -> read -> fix loop
   and keeps the integration runnable at every step.
 group: tensorleap
-version: 0.12.2
+version: 0.12.4
 globs: ["leap_integration.py", "leap.yaml"]
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -1376,9 +1376,10 @@ refused → wait a minute and rerun it. If they have no such email and more than
    seeded random draw, write the ids to `tensorleap/subsample_ids.json`, and
    re-push. Offer to do it; don't do it unasked. Say this, and make the
    offer, after the analysis report is handed over (step 7), so the report
-   comes first. If the MCP tools aren't
-   available (none, or only `tl_status`), say the check was skipped and give the
-   user the reload step for their assistant, which keeps this chat:
+   comes first. If only `tl_status` is listed,
+   call it once: it connects, and the other tools appear. If they are still
+   missing after that call, or no Tensorleap tool is listed at all, say the
+   check was skipped and give the user the reload step for their assistant, which keeps this chat:
    - Claude Code: `/exit`, then `claude --continue`.
    - Codex: `/quit`, then `codex resume --last`.
    - Cursor CLI: exit, then `cursor-agent resume`.
