@@ -12,7 +12,7 @@ description: >
   each action's setup in the data dir's install-notes.md so later upgrades and
   reinstalls reuse that context.
 group: tensorleap
-version: 0.1.18
+version: 0.1.21
 globs: []
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -68,6 +68,11 @@ Hard rules:
 - **Relay leap's next steps.** When a `leap` command ends with a next-step paragraph (it starts
   `Next,`, `Then,` or `When the evaluation finishes,`) or a license activation line, show that
   text to the user word for word: it is written for them, and the CLI prints each one only once.
+  If you did not see how `leap server install` or `reinstall` ended (the terminal was lost, your
+  session restarted, the output was cut), read `<data-dir>/next-steps.txt` (it holds those
+  closing lines; `leap server info` shows the data dir) and relay it the same way. No such file
+  (an older leap) → tell the user to open the server's address and register; the signup and
+  activation pages give the other steps.
 - **Run every `leap` command on its own:** no `| grep`, `| tail`, `; echo …`, `&& …` or
   `$(leap …)` around it. Codex runs `leap` outside its sandbox only when a rule allows `leap`
   and the whole command is that `leap` command. **Under Codex** that also rules out `&` and
