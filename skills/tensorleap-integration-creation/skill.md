@@ -663,7 +663,15 @@ order:
    the first point the run ends with a verdict ("not ready to push", exit 3,
    until the loss is in the test).
 7. Remaining input encoders if the model has more inputs.
-8. GT encoder(s) — call directly, then via `integration_test`.
+8. GT encoder(s) — call directly, then via `integration_test`. A GT encoder
+   returns `float32` or, from `code-loader` 1.0.226, an integer type (`uint8`,
+   `uint16`, `uint32`, `int8`, `int16`, `int32`, `int64`), the same dtype for
+   every sample. Return integer labels (class indices, segmentation maps) as
+   the smallest integer type that holds them, usually `uint8`: a quarter of the
+   float32 bytes on every path a sample takes. The loss, metrics and
+   visualizers then receive the GT in that dtype, so each casts it
+   (`gt.astype(np.float32)`) where it does float math; arithmetic on `uint8`
+   alone wraps (`1 - gt`, `gt + 1`). Below 1.0.226, GT must be `float32`.
 9. Expand from one sample to several in training AND validation; then add the
    custom loss, the `kpi` metric (**KPIs** under Optional surfaces) and the
    optional metadata / visualizers / metrics **one at a time**, running between
@@ -731,7 +739,11 @@ isn't obvious. The highest-frequency ones:
 - `Tensorleap will add a batch dimension at axis 0 …` — an encoder returned a
   batched shape. Return a single unbatched sample.
 - `The return type should be a numpy array of type float32` — cast with
-  `.astype(np.float32)`.
+  `.astype(np.float32)`. For a GT encoder the message lists the integer types
+  too (code-loader ≥ 1.0.226): return integer labels as `uint8` (or another
+  listed type) rather than float32.
+- `Every sample should return the same dtype` — a GT encoder returned a
+  different dtype for another sample; cast to one dtype in every branch.
 - `The function returned None` — missing `return`, or a branch returns nothing.
   For unlabeled GT, return `np.array([], dtype=np.float32)`, never `None`.
 - `number of declared prediction types(…) != number of model outputs(…)` — fix
