@@ -1379,13 +1379,16 @@ no row of their own: the outcome is a suffix on the **Evaluate** row, e.g.
 `Evaluate — foundation: image 3,492 rows; instance 8,875 rows`. A column the
 encoder stopped on reads
 ``instance partial: 0 of 8,875 rows (<error>); fill with `leap push -o <version> -u foundation` ``,
-and a job that could not compute them (a CPU job) reads
-`foundation: skipped (<reason>)`. After a `-u samples` update (new samples
+an encoder that ran out of its GPU memory even after the engine's retries reads
+`instance failed: 7,412 rows computed (<error>)` and fails the job (the job error names
+the column; re-run the evaluate, and report it if it repeats), and a job that could not
+compute them (a CPU job) reads `foundation: skipped (<reason>)`. After a `-u samples` update (new samples
 evaluated by the model only) the suffix counts the new samples that are not
 embedded, e.g.
 ``foundation: 1,200 new samples not embedded; fill with `leap push -o <version> -u foundation` ``
 (`1 new sample` for one). The Evaluate row's own status stays the
-native pass's — a partial or skipped column does not fail it. Relay the suffix
+native pass's — a partial or skipped column does not fail it (only a
+failed one, above, fails the job). Relay the suffix
 to the user as it is.
 
 **Adding the foundation column to an evaluated version.** A version evaluated
