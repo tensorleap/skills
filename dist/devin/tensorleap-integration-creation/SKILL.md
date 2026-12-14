@@ -147,6 +147,16 @@ user to type `! leap auth login …` into your prompt: it has no keyboard input
 there and dies with `EOF`. On `unknown flag: --non-interactive` (an older CLI),
 ask the user to run `leap auth login <url>` in their own terminal instead.
 
+**After `Saved credentials`** (either way), call `tl_status` once: it connects
+the Tensorleap tools to the server you just signed in to. Then call
+`tl_list_projects`. It answers → say nothing about it and go on. It is not
+among your tools, or the call says the tool is not found → your assistant did
+not pick up the new tools, even if `tl_status` says they are there: before
+anything else, tell the user to reload now, with their assistant's step, which keeps
+this chat (Codex: `/quit`, then `codex resume --last`; Cursor CLI: exit, then
+`cursor-agent resume`; any other assistant: restart it), and end your turn. No
+Tensorleap tool at all → skip this check.
+
 ## Starting point: usually an existing repo
 
 The classic activation is **inside the customer's existing repo** (or one the user
