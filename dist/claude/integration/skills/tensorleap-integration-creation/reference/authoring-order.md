@@ -423,6 +423,26 @@ Call directly first (is the encoder itself right?), then via `integration_test`
 (does the whole path stay mappable + binder-valid?). For an unlabeled path return
 `np.array([], dtype=np.float32)`, never `None`.
 
+**Integer labels** (code-loader ≥ 1.0.226): a GT encoder may return an integer
+array (`uint8`, `uint16`, `uint32`, `int8`, `int16`, `int32`, `int64`) instead of
+float32, the same dtype for every sample. Class indices and segmentation maps
+belong in the smallest type that holds them; the platform stores and moves the
+GT in that dtype and hands it to the loss, metrics and visualizers unchanged, so
+they cast it themselves where they need float:
+
+```python
+@tensorleap_gt_encoder(name="mask")
+def mask_gt(sample_id: str, preprocess: PreprocessResponse) -> np.ndarray:
+    return load_mask(sample_id).astype(np.uint8)      # class ids 0..C-1, 255 = ignore
+
+@tensorleap_custom_loss("ce")
+def ce(logits: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    labels = mask.astype(np.int64)                     # index with it; never `1 - mask` on uint8
+    ...
+```
+
+Below 1.0.226 every GT must be float32.
+
 Return the **same shape for every sample**. A variable count (boxes, keypoints) is
 padded to a fixed `MAX_*` taken from the dataset's real maximum, with NaN rows, and
 the loss, metrics, visualizers and GT-derived metadata drop the NaN rows. Unequal GT shapes cannot be

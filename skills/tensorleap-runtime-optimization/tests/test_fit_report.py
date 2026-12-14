@@ -56,6 +56,11 @@ class HelpersTest(unittest.TestCase):
         self.assertAlmostEqual(a, 1.0)
         self.assertAlmostEqual(b, 0.5)
 
+    def test_tensor_bytes_uses_each_entrys_dtype(self):
+        entries = [{"name": "x", "shape": [8]}, {"name": "mask", "shape": [4, 4], "dtype": "uint8"},
+                   {"name": "boxes", "shape": [2], "dtype": "float32"}]
+        self.assertEqual(tl_perf._tensor_bytes(entries), 4 * 8 + 1 * 16 + 4 * 2)
+
     def test_has_batch_dim(self):
         import numpy as np
         self.assertTrue(tl_perf._has_batch_dim(np.zeros(2), 2))

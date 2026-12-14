@@ -102,7 +102,7 @@ class MemoryPassFindsPlantedProblems(unittest.TestCase):
         self.assertEqual(c["block"], "startup")
         self.assertAlmostEqual(c["expected_seconds"], self.um["import_costs_seconds"]["pandas"])
         m = next(c for c in self.score["memory"]["candidates"] if c["target"] == "pandas")
-        self.assertTrue(any("importing it alone" in e for e in m["evidence"]))
+        self.assertTrue(any("would free" in e for e in m["evidence"]))
 
     @unittest.skipUnless(HAS_MPL, "matplotlib not installed")
     def test_an_import_only_the_visualizers_need(self):

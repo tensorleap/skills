@@ -95,7 +95,9 @@ run (or in `tl_check.py` output) to its row, apply the fix, then re-run.
 |---|---|
 | `GT with name … already exists` | GT names must be unique. |
 | `The function returned None. If you are working with an unlabeled dataset …` | Return `np.array([], dtype=np.float32)`, not `None`. |
-| `Unsupported return type` / `should be … float32` | Return `np.ndarray` cast to `float32`. |
+| `Unsupported return type` / `should be … float32` | Return `np.ndarray` cast to `float32`, or (code-loader ≥ 1.0.226) to an integer type the message lists, e.g. `uint8` for class labels. Below 1.0.226 only `float32`. |
+| `Every sample should return the same dtype. Got … after …` | One GT encoder returned two dtypes; cast to one in every branch (an empty unlabeled array is exempt). |
+| ``Ground truth `…` returned … for the … state but … for an earlier state`` | Same, across states: return one dtype for every state. |
 | batch-dimension warning | Remove the leading batch dim from the GT encoder. |
 | Evaluate warns `'…' has a different shape from sample to sample` / fails with `all the input array dimensions for the concatenation axis must match exactly` | The GT shape varies per sample (one row per box). Pad it to a fixed `MAX_*` with NaN rows; drop them in loss, metrics, visualizers and GT-derived metadata. |
 

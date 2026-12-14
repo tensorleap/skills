@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-runtime-optimization -->
-<!-- Tensorleap skill 'tensorleap-runtime-optimization' v0.1.10, generated from skills/tensorleap-runtime-optimization/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-runtime-optimization' v0.1.13, generated from skills/tensorleap-runtime-optimization/skill.md; do not edit here. -->
 # Optimizing a Tensorleap integration's runtime
 
 You take an existing, working Tensorleap integration (`leap_integration.py` + `leap.yaml`
@@ -46,6 +46,21 @@ And the cost model: **every component is scored by its mean cost per sample rela
 the model's mean inference time per sample.** Work that costs many times the inference is
 what limits runtime; work far below it is noise, however ugly the code.
 
+**The runtime gate judges the integration's own code only** — start-up (import +
+preprocess), encoders, metadata, element instances, metrics, losses and visualizers. The
+model still runs once per profile, to produce the outputs the equivalence check compares, but
+its time is left out of the gate and of the expected runtime `compare` accepts on. On the
+platform the model runs in the evaluation pod (usually on a GPU) and the dataset code in the
+generic pods; tuning on a laptop CPU for a GPU server, only the code's time carries over. The
+model's time is reported apart, next to the Phase 5 options that could change it.
+
+**Metrics and losses are measured as the platform runs them:** their float inputs downcast to
+float16 the way the engine stores them (code-loader's float16 simulation, 1.0.202 or later;
+`profile` says when the installed code-loader lacks it, and then the snapshot and timings are
+float32 ones), and every loss called one sample at a time, as the evaluation calls it. So
+`profile` never hands a loss a batch: a loss that is wrong on a batch shows only in `fit`'s
+batch check (Phase 1).
+
 For memory, the unit is the **user-code footprint of one worker process**: what the
 integration's own code holds — imported libraries, module globals, the preprocess result,
 caches, per-call temporaries — measured by `profile` with the model **not** loaded (the
@@ -58,7 +73,8 @@ out-of-memory failures.
 - **Evidence before change.** Nothing gets changed because it *looks* slow. A change needs
   a measured signal (`tl_perf profile` / `score`) and, ideally, a matching static tell.
 - **Lossless first.** A change is kept only if `tl_perf compare` shows the outputs are
-  **equivalent** and either runtime is **lower** with no memory regression (runtime loop),
+  **equivalent** and either the integration code's runtime is **lower** with no memory
+  regression (runtime loop),
   or the footprint is **lower** with runtime within the allowed tolerance (memory loop).
   Changes that alter outputs are a separate, consent-gated step (Phase 5).
 - **Memory first: memory wins conflicts with runtime.** This is the default (`--priority
@@ -98,7 +114,7 @@ out-of-memory failures.
   Claude Code or Cursor, and the leap CLI's device id and, once signed in, the Tensorleap user
   id; `TL_DISABLE_ANALYTICS=1` turns it off). When you stop
   before Phase 7 — a blocker you cannot clear, or the user's request — run
-  `python3 .tensorleap/scripts/skill_run.py tensorleap-runtime-optimization failed --outcome <short_snake_case_reason>`.
+  `tl_perf stopped --outcome <short_snake_case_reason>`.
 - **Run every `leap` command on its own:** no `| grep`, `| tail`, `; echo …`, `&& …` or
   `$(leap …)` around it. Codex runs `leap` outside its sandbox only when a rule allows `leap`
   and the whole command is that `leap` command. **Under Codex** that also rules out `&` and
@@ -123,8 +139,8 @@ poetry run python .tensorleap/scripts/tl_perf.py <subcommand> [options]
 | `floor` | the model alone: warm-up, P50/P90/P95/P99 per batch size, recommended batch size (throughput knee) → **the scoring unit** | `floor.json` |
 | `fit` | per-sample tensor size, rows per state, **measured** model memory per batch size, recommended batch size, and whether every metric/loss accepts a batch | `fit.json` |
 | `profile` | every wired component, run the way Tensorleap runs it (fresh processes per pass: generation, sorted-order what-if, visualizers, diagnostics, output snapshot, **user-code memory**), including the element-instance encoders when the integration registers them; the first run becomes the equivalence **baseline** | `runs/NNN/profile.json`, `runs/NNN/memory.json`, `profile.json`, `baseline/` |
-| `score` | ranks candidates: expected seconds removable × confidence, with evidence; always triages memory (GREEN / AMBER / RED) and ranks **memory candidates** (`--objective memory` lists them first) | `score.json` |
-| `compare` | latest run: output equivalence vs the **baseline**; gain and memory vs the **last accepted run** (exit 0 makes it the new reference). `--objective memory` judges a memory fix: footprint drop, runtime within the triage tolerance | `runs/NNN/compare.json` |
+| `score` | ranks candidates of the **last accepted run** (else the baseline; never a rejected run): expected seconds removable × confidence, with evidence and each one's share of the integration-code time; always triages memory (GREEN / AMBER / RED) and ranks **memory candidates** (`--objective memory` lists them first) | `score.json` |
+| `compare` | latest run: output equivalence vs the **baseline** (or the last output-changing correctness fix); gain in **integration-code time** and memory vs the **last accepted run** (exit 0 makes it the new reference). `--objective memory` judges a memory fix: footprint drop, code time within the triage tolerance. `--correctness-fix "<reason>"` keeps a bug fix whatever the verdict (see Phase 4) | `runs/NNN/compare.json`, `correctness.json` |
 | `report` | renders your `report.json` into `report.md` and the published `report.html` (one self-contained page): Part 1 offline, Part 2 online (only after an approved diagnostics run) | `report.md`, `report.html` |
 | `online collect` / `analyze` | Phase 6B only: follow the diagnostics run and keep its logs; stable-window statistics, bottleneck, offline-vs-online | `online/` |
 
@@ -139,8 +155,8 @@ poetry run python .tensorleap/scripts/tl_perf.py <subcommand> [options]
 | 5 | `fit`: predicted not to fit even at the smallest batch | report it as a blocker with the numbers; look for memory candidates first |
 | 6 | the model can't be loaded standalone | check `@tensorleap_load_model` loads a local `.onnx`/`.h5`; fix, re-run |
 | 7 | a profiling pass failed | read `runs/NNN/worker-*.log`; usually a component raising on some sample — fix the integration bug (it would fail on the platform too), re-run |
-| 8 | `compare`: outputs **not equivalent** | revert the change (see Phase 4) |
-| 9 | `compare`: equivalent but **no meaningful gain** over the last accepted run (runtime < 5%; memory objective: footprint drop < max(5%, 64 MB)) | revert, unless the change is a prerequisite for the next one |
+| 8 | `compare`: outputs **not equivalent** | revert the change (see Phase 4) — unless it is a correctness fix whose new outputs are the right ones: `--correctness-fix`. If the only mismatches are a few samples of a handler listed under "reads a nondeterministic input", it may be noise: re-run `profile` and `compare` once before reverting |
+| 9 | `compare`: equivalent but **no meaningful gain** over the last accepted run (integration-code time < 5%; memory objective: footprint drop < max(5%, 64 MB)) | revert, unless the change is a prerequisite for the next one, or a correctness fix (`--correctness-fix`) |
 | 10 | `compare` (runtime objective): the user-code footprint grew (> 10%, or > 5% when memory is AMBER/RED) | revert, or shrink the cache and re-measure |
 | 11 | `report`: invalid `report.json` | fix the listed fields, re-run |
 | 12 | `compare --objective memory`: the memory fix costs more runtime than the triage allows | revert, or find a cheaper way to save the same memory |
@@ -152,6 +168,7 @@ Memory options: `profile --memory-samples N` (samples per state in the memory pa
 `--no-memory`, `--no-import-costs`; `score --memory-symptom none|high|oom`, `--memory-gb`,
 `--red-share` / `--amber-share` / `--amber-holder-gb` (triage thresholds); `compare
 --objective memory`, `--min-memory-gain`, `--runtime-tolerance`, `--max-mem-increase`.
+`compare --no-accept` only reports: to accept the same run, re-run `compare` without it.
 
 ## Phase 0 — Preflight and setup
 
@@ -159,7 +176,9 @@ Memory options: `profile --memory-samples N` (samples per state in the memory pa
    `requirements.txt` → the venv the user runs it with). Everything below runs in it.
 2. **Repo state (git repos only).** `git status`. If there are uncommitted changes, **ask**
    whether to commit them first — never mix the user's work with optimization commits. Then
-   create a branch: `git switch -c tensorleap-runtime-optimization`. (`tl_perf` gives its
+   create a branch: the name the user gave, else `<current branch>-optimized` (`git switch -c
+   <branch>-optimized`; add a suffix if it exists; on a detached HEAD, where there is no current
+   branch, use `optimized-<short commit sha>`). (`tl_perf` gives its
    output directory its own `.gitignore`: only the report, the log and `static.json` are
    ever committed.)
 3. **`tl_perf preflight`.** Act on the exit code (table above). Note in the log: device,
@@ -190,7 +209,14 @@ Memory options: `profile --memory-samples N` (samples per state in the memory pa
    them they have 5 minutes to sign in, and wait for that command until it prints
    `Saved credentials`.
    Exit 6 → ask whether the server is remote (port-forward) or must be started, when you
-   reach Phase 6.
+   reach Phase 6. Exit 14 (local server) → the server's disk is 85% full or more, or
+   Elasticsearch is red: Elasticsearch stops writing at 90% disk, and an evaluation then
+   hangs in Data Loader Preparation without an error. Ask the user to free disk space and
+   re-run the check before Phase 6; if Elasticsearch stays red, point them to the
+   `tensorleap-troubleshoot` skill. Unattended: skip the push and report the result as not
+   server-validated, with the reason. The disk checked is Elasticsearch's, asked of its pod,
+   else the server's data directory, found the way `leap` finds it. Only if the user says these checks are wrong for their setup,
+   re-run with `TL_SKIP_LOCAL_CHECKS=1`.
 
 **GATE:** `preflight` exits 0 (or 4 with the CPU-floor caveat noted).
 
@@ -270,7 +296,11 @@ equivalence check only covers branches the sampled data executes.
 1. `tl_perf profile` (defaults: 200 samples per state, 50 visualized samples). The first
    run also becomes the **baseline** for equivalence, taken twice to detect
    nondeterministic outputs. For a large or slow dataset use `--samples` / `--max-seconds`
-   to keep one run within minutes; keep the same settings for every later run.
+   to keep one run within minutes; keep the same settings for every later run. **Check the
+   floor first:** a profile runs the model on every profiled sample (and again for the
+   snapshot), so with CPU inference of seconds per sample one default profile takes about
+   25 minutes or more. Choose `--samples` up front so a run takes minutes (for example
+   `--samples 20` at ~9 s per sample), and use the same value for every profile.
    **Element instances.** When the integration registers a `@tensorleap_instances_masks_encoder`
    or a `@tensorleap_false_positive_instances_encoder`, `profile` runs it on every state,
    unlabeled included, and reports it under `instances`. An instance row is built the way the
@@ -315,6 +345,11 @@ equivalence check only covers branches the sampled data executes.
      that stage starts), so judge it as memory, never claim it as a runtime gain.
    - names imported but never referenced, in files whose package *is* used elsewhere, are
      cosmetic: tidy them only alongside a real fix.
+   The memory and seconds it shows for an import are what the change would **really free**:
+   measured on top of the packages the integration's code runs anyway, so a dependency other
+   code keeps loaded (torch under torchvision) is not counted. Packages that load each other
+   (a library that imports pandas and matplotlib) save nothing one at a time: `score` lists
+   them as **one** candidate (`a + b + c`) — change them together, in one measurement.
    A package below `M1`'s size (fewer than 20 modules) is not worth a change. If
    `--no-import-costs` was used, re-profile without it before acting on an import. An
    import kept for what it does at import time (a plugin or registry it fills, a backend it
@@ -336,7 +371,8 @@ kept at a runtime cost, a runtime fix rejected because it grew memory — for th
 
 ```
 1. PICK     the highest-priority candidate that is worth it — catalogued or not: ratio to
-            inference >= 1, or >= 10% of expected runtime. Skip ones marked (minor).
+            inference >= 1, or >= 10% of the integration-code time (`share_of_code` in
+            score.json). Skip ones marked (minor).
             Startup (import + preprocess, paid by every worker) counts once in the
             expected total — `score` and `compare` both include it — so a preprocess fix
             is judged like any other; it earns exit 0 when startup is a real share. An
@@ -358,6 +394,20 @@ kept at a runtime cost, a runtime fix rejected because it grew memory — for th
                        fields in compare.json, understand why, try another fix
             exit 9  -> revert; the change didn't matter
             exit 10 -> revert, or bound the cache and re-measure
+            A CORRECTNESS FIX (a component that fails or is wrong on the platform: a
+            float16 NaN, a loss wrong on a batch) is kept for what it fixes, not for a gain:
+            `tl_perf compare --correctness-fix "<what was wrong, and the evidence>"`
+            accepts it whatever the verdict, saves it like any accepted fix (`restore`
+            keeps it), and records it in correctness.json. If its outputs changed, name
+            the outputs it is meant to change: `--fields <handler>[,<handler>]`; any other
+            changed output refuses it. The report lists it for a person to check, and
+            later changes are compared with its outputs. It refuses a run whose outputs
+            changed AND that got faster or smaller (fixed limits: code time 15%, memory
+            10%): land the fix alone, then measure the speed change on its own. It also
+            refuses a fix whose memory grew (exit 10) or that got slower under the memory
+            objective (exit 12) unless you add `--accept-regression` and name that cost in
+            the reason, and a run whose float16 setting or profile format differs from the
+            baseline's. Never use it to keep a speed or memory change.
 
 STOP when no candidate is worth it, or every worth-it candidate had 3 attempts without a
 kept fix. After every kept fix the ranking changes — the next limit is often something
@@ -395,7 +445,8 @@ Rules of the loop:
 5. DECIDE   exit 0  -> keep: commit ("mem(<component>): <change> — X -> Y GB per worker,
                        outputs equivalent, runtime +Z%"), log it, `tl_perf score`, go to 1
             exit 8  -> revert; the change altered outputs
-            exit 9  -> revert; the memory saving was too small to count
+            exit 9  -> revert; the memory saving was too small to count (the 64 MB floor
+                       stands: a saving near it is within run-to-run noise)
             exit 12 -> revert; it cost more runtime than the triage allows — look for a
                        cheaper way to save the same memory
 
@@ -428,14 +479,16 @@ Rules of the memory loop:
 ## Phase 5 — Behavior-changing options (consent required)
 
 Only if, after Phase 4, **one component still dominates** (roughly: more than half of the
-expected runtime, or many times the inference cost) **and** no lossless fix is left for it
+integration-code time, or many times the inference cost) **and** no lossless fix is left for it
 — or the memory triage is still RED/AMBER and the remaining memory holders can only shrink
 by changing values (narrower dtypes that round, lower-resolution stored data, dropping
 columns that feed an output).
 Follow `.tensorleap/reference/perf-lossy-options.md`: present each option with what changes, the
 expected gain from the profile, and the cost; ask once; apply only what the user accepts,
 one commit each; `tl_perf compare` must show **only** the declared fields changed. If the
-user declines everything, that is a valid outcome — record it.
+user declines everything, that is a valid outcome — record it. The model's own inference
+time is shown with these options (`tl_perf report` adds it): lossless fixes never change it,
+so options that would (batch size, precision, export, hardware) belong here.
 
 ## Phase 6 — Server validation
 
@@ -499,19 +552,60 @@ at least as well, so don't go below it.
    inferred). Version name: `<integration>-perf-smoke-<yyyymmdd>`.
 3. **Cap the subset in place**, on the last accepted code (step 6 removes it with
    `tl_perf restore`). In the `@tensorleap_preprocess` function, cap each state right where
-   its `PreprocessResponse` is built — and change nothing else:
-   - list of ids: `sample_ids[:50]`;
-   - grouped response: the first groups that together hold about 50 samples;
-   - `length=` form: `length=min(length, 50)`.
+   its `PreprocessResponse` is built — and change nothing else. Keep a **seeded random sample**
+   of each state, the same subset on every run: the first 50 of a sorted list are often one
+   class, one folder or one sequence. Pick **positions**, and take the same positions from
+   every per-sample list the encoders index the same way (paths, labels, boxes):
+   - list of ids:
+     ```python
+     from random import Random as _SmokeRandom  # smoke-validation cap: not for merge
+     keep = sorted(_SmokeRandom(0).sample(range(len(sample_ids)), min(50, len(sample_ids))))
+     sample_ids = [sample_ids[i] for i in keep]
+     ```
+     (and `paths = [paths[i] for i in keep]` for each parallel list);
+   - grouped response (e.g. a list of sequences): whole groups, taken in a seeded random
+     order until about 50 samples, then put back in their original order; a group that
+     alone holds more than 50 samples is cut to its first 50:
+     ```python
+     from random import Random as _SmokeRandom  # smoke-validation cap: not for merge
+     keep, n = [], 0
+     for i in _SmokeRandom(0).sample(range(len(groups)), len(groups)):
+         if n >= 50:
+             break
+         keep.append(i)
+         n += len(groups[i])
+     keep.sort()
+     groups = [groups[i][:50] for i in keep]
+     ```
+     and apply the same `keep` to every list parallel to `groups`. When the groups are a
+     dict, pick its keys the same way:
+     ```python
+     from random import Random as _SmokeRandom  # smoke-validation cap: not for merge
+     keys = sorted(groups)
+     keep, n = [], 0
+     for i in _SmokeRandom(0).sample(range(len(keys)), len(keys)):
+         if n >= 50:
+             break
+         keep.append(i)
+         n += len(groups[keys[i]])
+     groups = {keys[i]: groups[keys[i]][:50] for i in sorted(keep)}
+     ```
+   - `length=` form: the encoders read position `idx` of something in `data`; pick positions
+     the same way and narrow what they read, e.g.
+     `data["items"] = [data["items"][i] for i in keep]` and `length=len(keep)`. When `data`
+     is a dataset object with no list to narrow, store `keep` in `data` and map
+     `idx -> keep[idx]` where the encoders read it.
 
    With `@tensorleap_element_instance_preprocess`, cap the function it decorates the same
    way (with 500); the instance rows follow their parents.
 
-   Mark it `# smoke-validation cap: not for merge`; don't commit it. Check that the capped
+   Mark each changed place `# smoke-validation cap: not for merge`; don't commit it. Check that the capped
    integration still loads: `tl_perf preflight --out tensorleap/runtime-optimization/smoke`
    (exit 0; the separate `--out` keeps the real `preflight.json` intact).
 4. **Reconcile first — the server is the source of truth:** `leap run list -t Push`; if a
-   push for this project is still in flight, wait for it; never re-push blind.
+   push for this project is still in flight, wait for it; never re-push blind. If the project
+   or the secret that `leap.yaml` names doesn't exist on this server, stop and ask the user
+   (the integration skill normally sets them up); don't create or remove them yourself.
 5. Push, as a background shell:
    - **Current CLIs** — `leap push -h` says that with `--eval`, `--no-wait` lets the
      server run the evaluation itself once the push finishes:
@@ -525,7 +619,7 @@ at least as well, so don't go below it.
      `--no-wait` — there, `--eval` creates the Evaluate from your machine after the push
      finishes, so **keep the push process alive until the Evaluate exists**. Until `leap
      run list -t Evaluate` shows the new run, don't let the session end: keep checking
-     (`sleep` between checks), or — only if your environment re-invokes you when a
+     (the polling loop in step 7), or — only if your environment re-invokes you when a
      background job finishes — wait for that notification.
 
    `--yes` acknowledges pre-push warnings instead of waiting at a prompt. If `push.log`
@@ -544,10 +638,16 @@ at least as well, so don't go below it.
    **commit** the report, the log and `static.json`. A long push or evaluation, or a
    session that ends, must never leave the work without a committed report.
 
-   **Wait in the foreground.** Poll with one foreground command at a time (`sleep 120`, then
-   `leap run info <push-job-id>` as its own command), not a background timer followed by
-   ending your turn: an unattended session that ends its turn is over, and whatever it was
-   waiting for is lost. Then:
+   **Wait in the foreground, with a polling loop** — not a bare `sleep` (some assistants block
+   a long `sleep`, and foreground commands are cut off after a few minutes) and not a
+   background timer followed by ending your turn (an unattended session that ends its turn is
+   over, and whatever it was waiting for is lost). One check per call, a few minutes at most:
+   ```
+   for i in $(seq 1 18); do leap run info <push-job-id> > tensorleap/runtime-optimization/run.txt 2>&1; grep -qE "FINISHED|FAILED|STOPPED|TERMINATED" tensorleap/runtime-optimization/run.txt && break; sleep 10; done; cat tensorleap/runtime-optimization/run.txt
+   ```
+   and repeat the call until the status changes (if your assistant offers a wait-until tool,
+   such as Monitor, use it with the same check). Like the watcher in step 8, this runs `leap`
+   inside a larger command: under Codex, start it escalated. Then:
 8. Find the Evaluate run (`leap run list -t Evaluate`) and watch **that** run with a
    token-free background loop until it is terminal:
    ```
@@ -555,14 +655,15 @@ at least as well, so don't go below it.
      case "$s" in *FINISHED*|*FAILED*|*STOPPED*|*TERMINATED*) echo "$s"; break;; esac
      sleep 300; done
    ```
-   This loop is the one place `leap` runs inside a larger command; under Codex, start it
-   escalated (outside the sandbox), since no `leap` rule can match it.
+   Like the polling loop in step 7, this runs `leap` inside a larger command; under Codex,
+   start it escalated (outside the sandbox), since no `leap` rule can match it.
    If the watcher dies, the evaluation is unaffected — relaunch the watcher, never re-push.
    **Push finished but no Evaluate exists** (older CLIs: the push process was killed
    between the push and the evaluate trigger): with the cap re-applied, re-push over the
    same version, `leap push -m <model> -o <version> -b <batch> -u metric --eval --yes`, then
    watch the new run. (On an overwrite the CLI asks what changed; `-u metric` answers
-   "full re-evaluation" without a prompt.)
+   "full re-evaluation" without a prompt.) Run it **without `--no-wait`: the CLI refuses it
+   together with `-o`**; keep the push process alive until the Evaluate exists.
 9. **The server rejects the Evaluate at creation** — the Push is FINISHED but the Evaluate
    is FAILED immediately with empty logs, or the CLI prints a 4xx (e.g. `400 Bad Request`):
    retry **once** with the overwrite command above. If it is rejected again, **stop**. The
@@ -570,6 +671,16 @@ at least as well, so don't go below it.
    can't fix: record the exact error, the run ids and what you tried as a Recommended
    Tensorleap action, and finish the report as not server-validated. Don't guess at batch
    sizes or flags.
+   **A server step that runs no integration code fails** — the dependency build, the model
+   conversion ("Convert to TensorLeap Format"), an out-of-memory kill there, Elasticsearch, an
+   evaluation stuck in Data Loader Preparation: confirm it is not your change by pushing the
+   **original** branch (the code before this skill, same model, same cap) as a new version.
+   If it fails the same way, **stop**: it is a server or environment problem. Record the step,
+   the exact error and the evidence (both run ids) as a Recommended Tensorleap action, point
+   the user to the `tensorleap-troubleshoot` skill, and finish the report as not
+   server-validated. Don't try to fix the platform. If only the optimized code fails, it is
+   yours: fix it as in step 10. (A dependency build that fails on a package your
+   `requirements.txt` names, such as a GPU-only wheel, is the integration's to fix.)
 10. Outcome: **FINISHED** → update `server_validation` in `report.json` (status, duration,
     `"notes": "smoke subset: <n> samples per state"`), re-run `tl_perf report`, and commit
     the update. Read `leap run logs <run-id>` for out-of-memory kills or restarted workers
@@ -701,7 +812,10 @@ Evaluate's outcome; if there was no server validation, write it now. Tag every e
 describes it), a short `title`, and its `memory` effect when measured. Fill `memory`
 (status and reasons from `score`, the largest remaining holder), `tradeoffs` (every
 memory/runtime conflict you logged in Phase 4) and the `owner` of the remaining bottleneck;
-`tl_perf report` adds the footprint and time breakdowns before → after from the profiles.
+`tl_perf report` adds the footprint and time breakdowns before → after from the profiles
+("after" is the last accepted run, never a rejected one), the model's inference time next to
+the Phase 5 options, and every correctness fix that changed outputs, for the reader to check;
+tag those `kind: "correctness"` in `optimizations` too.
 Read `report.md` once as the reader would, fix what is unclear, and commit it with the log
 and `static.json`.
 
@@ -727,7 +841,14 @@ GREEN) — and stops.
   (`compare --rtol/--atol`) is allowed only with a stated reason (e.g. a reordered float
   sum) and goes into the report.
 - **Nondeterministic outputs** (differ between two runs of unchanged code) are checked by
-  distribution; report them — seeding them is a behavior change for the user to decide.
+  distribution; report them — seeding them is a behavior change for the user to decide. A
+  metric, loss or visualizer that reads a nondeterministic input, ground truth or prediction
+  is also compared sample by sample (compare lists it under "reads a nondeterministic
+  input"): each value within 3x the larger of that sample's difference between the two
+  baseline runs and the field's typical difference (its 90th percentile); a few samples
+  more (twice the baseline's outliers, plus 3) may go beyond that, within 3x the field's
+  largest baseline difference. After an output-changing correctness fix, compare measures
+  the fixed run's own noise the same way.
 - **Only exercised code is verified.** Branches the snapshot samples never execute are not
   covered — list them under `coverage_caveats`.
 - **Never trust a claim of equivalence** — a commit message, a comment, "it should be the
@@ -735,8 +856,9 @@ GREEN) — and stops.
 
 ## Never
 
-- Never keep a change that `compare` did not accept (exit 0), or apply a behavior-changing
-  option without an explicit yes.
+- Never keep a change that `compare` did not accept (exit 0, or a correctness fix accepted
+  with `--correctness-fix` and its reason), or apply a behavior-changing option without an
+  explicit yes.
 - Never measure runtime with `@tensorleap_integration_test` or a hand-rolled loop — only
   `tl_perf` models how Tensorleap runs the components.
 - Never make a visualizer depend on a cache filled elsewhere, and never assume a cache

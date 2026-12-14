@@ -110,7 +110,7 @@ class PriorityInTheReportTest(unittest.TestCase):
         md = self.tl.render_report(self.doc, self.out)
         self.assertIn("**Priority: memory first** — the default", md)
         self.assertLess(md.index("### Where the memory goes"), md.index("### Where the time goes"))
-        self.assertLess(md.index("**Memory per worker process:**"), md.index("**Expected runtime:**"))
+        self.assertLess(md.index("**Memory per worker process:**"), md.index("**Integration code time:**"))
         self.assertLess(md.index("**1. memory: h**"), md.index("**2. c**"))
         self.assertIn("### Trade-offs taken", md)
         self.assertIn("_None recorded", md)

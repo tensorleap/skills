@@ -15,6 +15,7 @@ Driven entirely by environment variables so each test can plant a runtime pathol
   SYNTH_ALTER        "1": change one metadata value (a behavior change, for compare tests)
   SYNTH_CACHE        "1": the lossless fix — decode through a small shared lru_cache
   SYNTH_BAD_BATCH    "1": the metric returns one value per batch (breaks at batch > 1)
+  SYNTH_CALL_LOG     file: the metric and the loss append "<name> <dtype> <batch>" per call
 Memory pathologies (user-code memory pass):
   SYNTH_MEM_UNUSED     MB: a float64 global built at import, never used (values exact in float32)
   SYNTH_MEM_DUP        MB: preprocess keeps two identical float64 copies in module globals
@@ -25,6 +26,9 @@ Memory pathologies (user-code memory pass):
   SYNTH_MEM_IMPORT     "1": imports pandas at module level and never uses it
   SYNTH_MEM_LATE_IMPORT "1": imports matplotlib at module level; only the visualizer uses it
   SYNTH_MEM_UNBOUNDED  "1": with SYNTH_CACHE, the shared decode cache is unbounded
+  SYNTH_MEM_BOUNDED    N: every input-encoder call adds 2 entries to a global dict until it holds N
+                       (a bounded cache: it fills early, then stops growing)
+  SYNTH_SESSION_LEAK   "1": every input-encoder call loads an onnxruntime session and keeps it
 Element instances (registered only when SYNTH_INSTANCES > 0):
   SYNTH_INSTANCES      N: every sample has N instances, from a masks encoder on "x"; a false-positive
                        encoder returns 1 to 4 candidates per sample after inference
@@ -41,7 +45,7 @@ import numpy as np
 import onnxruntime as ort
 
 if os.environ.get("SYNTH_MEM_IMPORT") == "1":
-    import pandas  # noqa: F401  (deliberately unused)
+    import pandas  # deliberately unused (a noqa here would hide it from the unused-import check)
 if os.environ.get("SYNTH_MEM_LATE_IMPORT") == "1":
     import matplotlib.colors as mcolors  # only the visualizer needs it
 from code_loader.contract.datasetclasses import ElementInstance, PredictionTypeHandler, PreprocessResponse
@@ -146,6 +150,13 @@ def _decode_unbounded(split, idx):
     return _decode(split, idx)
 
 
+BOUNDED = {}
+
+
+class _Held:
+    sessions = []
+
+
 def _load(idx, preprocess_response):
     """SYNTH_CACHE=1 is the lossless fix: one small cache shared by the encoder and the
     metadata of a sample (they run in the same process for the same sample)."""
@@ -162,6 +173,11 @@ def input_encoder(idx, preprocess_response):
         raise RuntimeError("synthetic integration deliberately broken")
     if _env_int("SYNTH_MEM_LEAK"):
         LEAKED.append(np.ones(_env_int("SYNTH_MEM_LEAK") * 1024 // 8))
+    if _env_int("SYNTH_MEM_BOUNDED") and len(BOUNDED) < _env_int("SYNTH_MEM_BOUNDED"):
+        k = len(BOUNDED)
+        BOUNDED[k], BOUNDED[k + 1] = int(idx), int(idx)
+    if os.environ.get("SYNTH_SESSION_LEAK") == "1":
+        _Held.sessions.append(ort.InferenceSession(os.environ["SYNTH_MODEL_PATH"], providers=["CPUExecutionProvider"]))
     x = _load(idx, preprocess_response)
     if os.environ.get("SYNTH_NOISE") == "1":
         x = (x + np.random.normal(0, 0.01, x.shape)).astype(np.float32)
@@ -208,8 +224,16 @@ def _post(row):
     return _postprocess(np.ascontiguousarray(row, dtype=np.float32).tobytes())
 
 
+def _log_call(name, arr):
+    log = os.environ.get("SYNTH_CALL_LOG")
+    if log:
+        with open(log, "a") as fh:
+            fh.write("%s %s %d\n" % (name, np.asarray(arr).dtype, len(arr)))
+
+
 @tensorleap_custom_metric("confidence")
 def confidence(prediction):
+    _log_call("confidence", prediction)
     values = np.array([_post(row) for row in prediction], dtype=np.float32)
     if os.environ.get("SYNTH_BAD_BATCH") == "1":
         return values[:1]          # a metric that only handles batch size 1
@@ -218,6 +242,7 @@ def confidence(prediction):
 
 @tensorleap_custom_loss("mse")
 def mse(prediction, ground_truth):
+    _log_call("mse", prediction)
     return ((prediction - ground_truth) ** 2).mean(axis=1)
 
 

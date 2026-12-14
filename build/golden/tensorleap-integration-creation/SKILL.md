@@ -564,7 +564,14 @@ order:
      around it.
    - **Validate `code_loader`.** If it isn't installed, install the latest release.
      If it is, require `code-loader >= 1.0.142`; if older, stop and report it as a
-     blocker.
+     blocker. Older versions test metrics and losses less: below 1.0.202 the
+     local test does not give them float16 inputs; below 1.0.225 it does not
+     fail a metric/loss that turns NaN/inf only under float16, nor run a metric
+     on a batch of more than one sample. Note which of these float16 and
+     batch-of-2 checks the installed version lacks; you run them by hand under
+     **Metrics / custom loss**. Don't upgrade an installed version only to get
+     these checks (the user may need it); the version gates elsewhere in this
+     skill still apply.
    - **Make the dataset reachable — pick the Data delivery row.** A file is
      readable on the platform only if it's in `leap.yaml`, the data volume, or
      runtime-fetched into the volume (see **Data delivery** above). For the common
@@ -650,7 +657,15 @@ order:
    the first point the run ends with a verdict ("not ready to push", exit 3,
    until the loss is in the test).
 7. Remaining input encoders if the model has more inputs.
-8. GT encoder(s) — call directly, then via `integration_test`.
+8. GT encoder(s) — call directly, then via `integration_test`. A GT encoder
+   returns `float32` or, from `code-loader` 1.0.226, an integer type (`uint8`,
+   `uint16`, `uint32`, `int8`, `int16`, `int32`, `int64`), the same dtype for
+   every sample. Return integer labels (class indices, segmentation maps) as
+   the smallest integer type that holds them, usually `uint8`: a quarter of the
+   float32 bytes on every path a sample takes. The loss, metrics and
+   visualizers then receive the GT in that dtype, so each casts it
+   (`gt.astype(np.float32)`) where it does float math; arithmetic on `uint8`
+   alone wraps (`1 - gt`, `gt + 1`). Below 1.0.226, GT must be `float32`.
 9. Expand from one sample to several in training AND validation; then add the
    custom loss, the `kpi` metric (**KPIs** under Optional surfaces) and the
    optional metadata / visualizers / metrics **one at a time**, running between
@@ -718,7 +733,11 @@ isn't obvious. The highest-frequency ones:
 - `Tensorleap will add a batch dimension at axis 0 …` — an encoder returned a
   batched shape. Return a single unbatched sample.
 - `The return type should be a numpy array of type float32` — cast with
-  `.astype(np.float32)`.
+  `.astype(np.float32)`. For a GT encoder the message lists the integer types
+  too (code-loader ≥ 1.0.226): return integer labels as `uint8` (or another
+  listed type) rather than float32.
+- `Every sample should return the same dtype` — a GT encoder returned a
+  different dtype for another sample; cast to one dtype in every branch.
 - `The function returned None` — missing `return`, or a branch returns nothing.
   For unlabeled GT, return `np.array([], dtype=np.float32)`, never `None`.
 - `number of declared prediction types(…) != number of model outputs(…)` — fix
@@ -935,7 +954,24 @@ Add these one at a time, running after each:
        above the threshold must be exactly what the model produces there.
     4. For box detectors, return the filled box rectangle as the mask.
 - **Metrics / custom loss** — return a **batch-aligned 1D array (one value per
-  sample)**, not a single scalar. Give a metric its `direction`
+  sample)**, not a single scalar. Before metrics and losses run, the platform
+  turns float ground truth and predictions whose values fit float16 into
+  float16, and nothing casts them back. A custom loss still returns one value
+  per sample; in evaluation it is called one sample at a time (batch dimension
+  1), so the batch-of-2 check is for metrics only. A metric that doesn't return
+  one value per sample has that batch's values dropped, with a warning in the
+  UI. On `code-loader` below 1.0.225 (Authoring order, step 0), check each metric/loss by
+  hand when you add it: call it on the same sample with float32 and with
+  float16 inputs, and an error, NaN or inf that the float32 call doesn't give
+  is a failure (item 4 below). For the float16 call, pass float16-cast arrays;
+  below 1.0.202 cast only float arrays whose largest absolute value is at most
+  65,504, as the platform does. From 1.0.202 the decorator itself casts inputs
+  to float16, so set `os.environ["TL_DISABLE_ENGINE_FLOAT16_SIMULATION"] =
+  "true"` only around the float32 call and unset it in a `finally`; below
+  1.0.202 a plain call is float32. Also call each `@tensorleap_custom_metric`
+  with a batch of 2 and check it returns 2 values, each matching the
+  single-sample value within rounding (NaN matches NaN). Tell the
+  user what wasn't tested and log it in `integration-report.md`. Give a metric its `direction`
   (`MetricDirection.Upward`/`Downward`). A metric/loss must **discriminate
   better predictions from worse ones** — "it runs and returns varying numbers"
   is **not** sufficient. Stop and repair if any holds:
@@ -958,6 +994,13 @@ Add these one at a time, running after each:
        positive on an empty image is a real error (precision `0`, recall
        `None`). Same policy as missing metadata
        (`reference/metadata.md`).
+    4. **float16 inputs** — it does arithmetic on its inputs without casting
+       them to float32 first. Operations with no float16 implementation crash,
+       small constants (e.g. `1e-12`) round to 0 and give NaN, and products
+       above 65,504 (e.g. box areas in pixels) become inf. Cast to float32
+       inside the function. Don't set `TL_DISABLE_ENGINE_FLOAT16_SIMULATION` to
+       make the local test pass; it is only for the float32 reference call of
+       the manual check.
 - **Predicted class (classification models: always)** — add a per-sample
   predicted-class field, so the analysis skill can show which classes the model
   confuses (label x prediction). It reads two things, so match them exactly:
@@ -1349,13 +1392,16 @@ no row of their own: the outcome is a suffix on the **Evaluate** row, e.g.
 `Evaluate — foundation: image 3,492 rows; instance 8,875 rows`. A column the
 encoder stopped on reads
 ``instance partial: 0 of 8,875 rows (<error>); fill with `leap push -o <version> -u foundation` ``,
-and a job that could not compute them (a CPU job) reads
-`foundation: skipped (<reason>)`. After a `-u samples` update (new samples
+an encoder that ran out of its GPU memory even after the engine's retries reads
+`instance failed: 7,412 rows computed (<error>)` and fails the job (the job error names
+the column; re-run the evaluate, and report it if it repeats), and a job that could not
+compute them (a CPU job) reads `foundation: skipped (<reason>)`. After a `-u samples` update (new samples
 evaluated by the model only) the suffix counts the new samples that are not
 embedded, e.g.
 ``foundation: 1,200 new samples not embedded; fill with `leap push -o <version> -u foundation` ``
 (`1 new sample` for one). The Evaluate row's own status stays the
-native pass's — a partial or skipped column does not fail it. Relay the suffix
+native pass's — a partial or skipped column does not fail it (only a
+failed one, above, fails the job). Relay the suffix
 to the user as it is.
 
 **Adding the foundation column to an evaluated version.** A version evaluated

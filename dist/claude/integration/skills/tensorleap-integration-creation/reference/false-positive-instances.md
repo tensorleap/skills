@@ -66,7 +66,9 @@ def fp_instances(sample_id: str, preprocess: PreprocessResponse,
 
 An FP row has no ground truth, so the platform needs an "empty" GT for it.
 Register **one per GT encoder** (`check_dataset` fails naming the missing
-ones), returning exactly the GT encoder's shape and a float32-castable dtype —
+ones), returning exactly the GT encoder's shape and a float32-castable dtype (for an
+integer GT, code-loader ≥ 1.0.226: whole numbers in the GT's dtype range, e.g.
+`np.zeros(...)`; the platform casts it to the GT's dtype) —
 typically the padded "no objects" array:
 
 ```python

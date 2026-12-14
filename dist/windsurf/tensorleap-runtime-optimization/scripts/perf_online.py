@@ -76,15 +76,15 @@ def validate_server_validation(sv):
 # --------------------------------------------------------------------------- #
 
 def _pushed_profile(out, tl):
-    """The profile of the code being pushed: the last accepted run, else the latest run,
-    else the baseline."""
+    """The profile of the code being pushed: the last accepted run, else the baseline (never
+    a run compare rejected)."""
     accepted = tl._read_json(os.path.join(out, "accepted.json")) or {}
-    for run_dir in (accepted.get("run"), tl._latest_run(out), os.path.join(out, "baseline")):
-        if run_dir:
-            p = tl._read_json(os.path.join(run_dir, "profile.json"))
-            if p:
-                return p, run_dir
-    return None, None
+    p = tl.accepted_profile(out)
+    if not p:
+        return None, None
+    run_dir = accepted.get("run") if accepted.get("run") and os.path.isdir(accepted["run"]) else \
+        os.path.join(out, "baseline")
+    return p, run_dir
 
 
 def _ceil(x):

@@ -90,19 +90,19 @@ When it runs unattended, it asks nothing and never runs online diagnostics.
 
 | Phase | What happens |
 |---|---|
-| 0. Preflight | Finds the environment, checks devices (is a GPU present, and does the model actually use it?), code-loader, the integration, and the server connection. In a git repo it works on a branch named `tensorleap-runtime-optimization`. |
+| 0. Preflight | Finds the environment, checks devices (is a GPU present, and does the model actually use it?), code-loader, the integration, and the server connection. In a git repo it works on a new branch: the name you give, else `<your branch>-optimized`. It also checks the local server's disk and Elasticsearch, which stops storing results when the disk is 90% full. |
 | 1. Floor and fit | Times the model alone per batch size, which gives the **floor**: the yardstick every component is scored against. Measures memory per batch size, recommends a batch size, and checks that every metric and loss accepts a batch. |
 | 2. Read the code | Reads every component for waste and bugs. These findings are hypotheses. Only measurements trigger a change. |
 | 3. Baseline profile | Runs the components in fresh worker processes, the way Tensorleap does, and records their time, memory and outputs. That run becomes the equivalence baseline. |
-| 4. Lossless loops | One change per measurement. A fix is kept only if every output stays bit-identical and the run gets faster (or the per-worker memory gets smaller). Memory goes first by default. |
+| 4. Lossless loops | One change per measurement. A fix is kept only if every output stays bit-identical and the integration's own code gets faster (or the per-worker memory gets smaller). Memory goes first by default. A bug fix is kept with its reason even when it saves nothing, and one that changes outputs is listed in the report for you to check. |
 | 5. Options that change outputs | Offered only as described above, and applied only with your yes. |
 | 6. Server | **Smoke check** (default) or **online diagnostics** (only with your yes). See below. |
 | 7. Report | Writes the two-part report and names the remaining bottleneck, with evidence. |
 
 ### On the server
 
-- **Smoke check (default).** Pushes the optimized integration on a subset of about 50
-  samples per state, as version `<integration>-perf-smoke-<yyyymmdd>`, and runs an
+- **Smoke check (default).** Pushes the optimized integration on a random subset (the same
+  every run) of about 50 samples per state, as version `<integration>-perf-smoke-<yyyymmdd>`, and runs an
   Evaluate. It finishes in minutes. It proves that every component still runs on the
   platform. It is not a speed measurement.
 - **Online diagnostics (only after your yes).** Pushes the whole dataset (or your cap) as
@@ -117,6 +117,9 @@ When it runs unattended, it asks nothing and never runs online diagnostics.
   change server settings.
 
 Any sample cap is applied for the push only and removed right after. It is never committed.
+If a server step that doesn't run your code fails (installing dependencies, converting the
+model, storing results), the skill pushes your original code to confirm it, then stops and
+reports it as a server problem instead of trying to fix the platform.
 
 ## What you get
 
@@ -131,7 +134,7 @@ All output goes under `tensorleap/runtime-optimization/` in your repo:
 - `report.md` (the same report in Markdown) and `optimization-log.md` (every candidate,
   the evidence, and the verdict).
 - **The fixes.** Every accepted fix is saved as a patch in `fixes/`. In a git repo, each is
-  also one commit on the `tensorleap-runtime-optimization` branch. `tl_perf restore` undoes
+  also one commit on that branch. `tl_perf restore` undoes
   anything that wasn't accepted.
 
 ## Good to know
@@ -139,6 +142,11 @@ All output goes under `tensorleap/runtime-optimization/` in your repo:
 - **Lossless means equivalent outputs**, bit-identical by default, on the sampled snapshot,
   checked by the tool and never assumed. Code paths the sampled data never runs aren't
   covered; the report lists them.
+- **It measures what the server runs.** Metrics and losses get float16 inputs, as the
+  platform stores them (with code-loader 1.0.202 or later), and each loss runs one sample
+  at a time, as the evaluation calls it. Speed is judged on your integration's code only:
+  the model runs on its own pod (usually a GPU) on the server, so its local time is
+  reported apart, next to the options that could change it.
 - **It never alters your data or model weights**, never applies a fix that changes
   outputs without your yes, and never changes server settings.
 - **It doesn't replace integration authoring.** If `check_dataset()` fails, the skill stops
