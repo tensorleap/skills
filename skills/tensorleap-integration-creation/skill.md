@@ -28,9 +28,10 @@ legacy `leap_binder.py` registration script. **File layout: keep
 Tensorleap tooling requires them there — and put every other file you create
 (`preprocess.py`, `encoders.py`, `metrics.py`/`metadata.py`/`visualizers.py`,
 `project_config.yaml`, `integration-report.md`) under a `tensorleap/`
-subdirectory** so they don't clutter the customer's repo root. `requirements.txt`
-also stays at the **root** (the tooling detects it there and the platform build
-installs it from the bundle root). `entryFile: leap_integration.py` and the
+subdirectory** so they don't clutter the customer's repo root. The integration's
+own dependency list, `tensorleap_requirements.txt`, also sits at the **root** (the
+tooling detects it there); the customer's `requirements.txt` is never touched
+(see Guardrails). `entryFile: leap_integration.py` and the
 `include` paths in `leap.yaml` are relative to the root. Because the components
 live in `tensorleap/`, the entry file adds that dir to `sys.path` so its bare
 imports resolve:
@@ -241,9 +242,9 @@ clutter the customer's repo:
   the `include` list (which lists `tensorleap/**`), `projectId`/`secretId`/`branch`.
   Required to push the integration to the platform; it is config *for the
   platform*, not read by your Python code.
-- **`requirements.txt`** *(repo root)* — runtime deps the platform pip-installs
-  (built additively; see Guardrails). Kept at root so the tooling detects it and
-  the platform build installs it.
+- **`tensorleap_requirements.txt`** *(repo root)* — runtime deps the platform
+  pip-installs (built additively; see Guardrails). The platform build uses it
+  instead of `requirements.txt`, so the customer's own file stays as it is.
 - **`tensorleap/project_config.yaml`** — every constant/config **your integration
   code** reads: data root, directory names and other paths, the **sample limit**,
   and any flags or constants used by project logic/computations. **No secrets** —
@@ -266,7 +267,7 @@ clutter the customer's repo:
   false-positive encoder with its empty GTs, when it is added.
 
 The `tensorleap/` component files must be covered by `leap.yaml`'s `include` (e.g.
-`tensorleap/**`), along with `leap_integration.py` and `requirements.txt` at root.
+`tensorleap/**`), along with `leap_integration.py` and `tensorleap_requirements.txt` at root.
 Validation still fires from running the entry file, so the run loop below is
 unchanged — it exercises the imported decorators.
 
@@ -551,8 +552,8 @@ Pick the row, then act:
   **cannot be verified** from the client; say so explicitly rather than skipping
   silently.
 - **Dependencies.** A remote store adds a client dep (e.g. `boto3` / `s3fs` for
-  S3) — put it in `requirements.txt` and `leap.yaml`'s `include` so the platform
-  build installs it (see Guardrails).
+  S3) — put it in `tensorleap_requirements.txt` so the platform build installs it
+  (see Guardrails).
 
 ## Authoring order
 
@@ -769,12 +770,18 @@ isn't obvious. The highest-frequency ones:
 
 - Keep edits minimal, local, reviewable. Prioritize the integration files; do
   not refactor or modify unrelated training/business logic.
+- **Never change the customer's dependency files** — `requirements*.txt`,
+  `pyproject.toml`, `setup.py`, `environment.yml` and lock files stay byte for byte
+  as you found them, even when a package is missing or a pin looks wrong, and even
+  when git has the old version. What the integration needs goes in
+  `tensorleap_requirements.txt` (the deps guardrail below has the one exception).
 - **Install packages as needed** — when a runtime import is missing, install it
   **autonomously** into the agreed project environment from Step 0, using that
-  env's tool (`poetry add` / `uv add` / `pip install` / `conda install`). **Mirror
-  every runtime dependency you add into `requirements.txt`** (see the deps
-  guardrail below) so the platform build installs it too. Keep it scoped to what
-  the integration needs — don't gratuitously upgrade unrelated packages or
+  env's tool (`poetry run pip install` / `uv pip install` / `pip install` /
+  `conda install`; not `poetry add` / `uv add`, which rewrite `pyproject.toml`).
+  **Mirror every runtime dependency you add into `tensorleap_requirements.txt`**
+  (see the deps guardrail below) so the platform build installs it too. Keep it
+  scoped to what the integration needs — don't gratuitously upgrade unrelated packages or
   restructure the project's stack.
 - **Never** run `git commit` / `push` / `rebase` / `reset`. Leave change control
   to the human / orchestrator.
@@ -791,7 +798,7 @@ isn't obvious. The highest-frequency ones:
   it. They can save a rule for `leap`, for a script path or for the project's
   interpreter; they ask every time for `python3 -c …`, for a patch typed as a
   heredoc and for a write outside the project. So: create and change files
-  (the integration code, `leap.yaml`, `requirements.txt`) with your
+  (the integration code, `leap.yaml`, `tensorleap_requirements.txt`) with your
   file-editing tools, not from the shell (`cat > f <<EOF`, `python - <<EOF`,
   `sed -i`); keep logs and work files in the project folder, never in `/tmp`;
   and run each bundled script the way this skill writes it, with no shell
@@ -826,10 +833,13 @@ isn't obvious. The highest-frequency ones:
   confirm your pinned deps publish a wheel for that interpreter — e.g. recent
   `onnxruntime` releases dropped the py310 wheel). If a needed code/asset file is
   excluded, local validation can pass while platform parsing fails.
-- Ship dependencies as a **`requirements.txt`** listed in `leap.yaml`'s `include` —
-  the platform pip-installs them on top of its Linux (aarch64) base image. Do **not**
-  ship `pyproject.toml`/`poetry.lock` (the platform resolves those against its own base
-  image, so your deps never install). **Build the list additively — never seed it from
+- Ship dependencies as a **`tensorleap_requirements.txt`** at the repo root, listed in
+  `leap.yaml`'s `include` — the platform pip-installs them on top of its Linux
+  (aarch64) base image. Do **not** list the customer's `requirements.txt` in `include`:
+  the build ignores it when both are there. Only when an existing `leap.yaml` already
+  lists `requirements.txt` as the integration's list, keep using that file and add to
+  it. Do **not** ship `pyproject.toml`/`poetry.lock` (the platform resolves those
+  against its own base image, so your deps never install). **Build the list additively — never seed it from
   the repo's `requirements.txt`/`pyproject.toml`.** Start empty and add one line per
   package the integration **actually imports at runtime**, as you add each import (the
   same deps you install per the *install packages as needed* rule). Because the list
@@ -1345,7 +1355,8 @@ refused → wait a minute and rerun it. If they have no such email and more than
      `-o/--overwrite`, and watch the new run the same way. Errors that surface only
      here are typically platform-only conditions the local test can't see — the
      data-root/volume switch, `AUTH_SECRET` not injected, a missing `include`, or a
-     dependency absent from `requirements.txt`.
+     dependency absent from `tensorleap_requirements.txt` (a platform message may call
+     it `requirements.txt`).
    - **`NO_EVAL`** → the push finished but no Evaluate was started. If
      `push.log` says the server has no active license, do not re-push yet: run
      `leap auth license` with no flags, which applies the license
@@ -1399,8 +1410,13 @@ refused → wait a minute and rerun it. If they have no such email and more than
    - Claude Code: `/exit`, then `claude --continue`.
    - Codex: `/quit`, then `codex resume --last`.
    - Cursor CLI: exit, then `cursor-agent resume`.
-   - VS Code (Copilot): quit VS Code completely (Reload Window is not enough),
-     reopen it and open this chat again.
+   - VS Code (Copilot), give all four steps in this order:
+     1. Quit VS Code completely (Reload Window is not enough), reopen it and
+        open this chat.
+     2. Ask again. The line in step 3 shows only after you ask.
+     3. When the chat shows "The MCP server tensorleap ... Start it now?", click it
+        right away and choose Trust.
+     4. If I still say the tools are missing, ask once more without quitting.
    - Any other assistant: restart it.
 
    If the tools are still missing after the reload, `leap mcp config` connects
