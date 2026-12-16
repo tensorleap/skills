@@ -183,10 +183,9 @@ absolute path — your shell's cwd is the user's project, not the skill) runs ev
 step and prints a report; the sections below explain how to read it and what to fix.
 **Under Codex**, run it as exactly that command, with the skill's absolute path and nothing
 before or after it (no `VAR=…`, `cd …`, `&&`, `|` or redirection). The rule from
-`leap mcp config codex` then lets it run outside the sandbox without asking; inside the sandbox
-Docker, the GPU and the server are out of reach and it reports them as failing. If it ran in
-the sandbox anyway, run the same bare command once with escalation instead of treating Docker
-as broken, and don't probe Docker yourself first.
+`leap mcp config codex` then lets it run outside the sandbox without asking. Inside the sandbox
+Docker, the GPU and the server are out of reach, so it checks nothing and prints the command to
+run instead: run that, and don't probe Docker or the GPU yourself.
 It first moves this skill to the version the installed leap CLI ships with. A `Tensorleap skill:
 updating …` line means the skill's files were just refreshed: re-read this file before continuing.
 A `NOTE:` line is for the user: relay it, and when it asks for approval of a project-local update,

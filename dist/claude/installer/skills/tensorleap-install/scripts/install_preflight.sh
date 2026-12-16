@@ -5,6 +5,14 @@
 # Catalog numbers refer to reference/install-troubleshooting.md.
 set -u
 
+if [[ -n "${CODEX_SANDBOX_NETWORK_DISABLED:-}" ]] && grep -qs '^NoNewPrivs:[[:space:]]*1' /proc/self/status; then
+  echo "NOT CHECKED: Codex ran this inside its sandbox, where Docker, the GPU and the server are out of reach."
+  echo "Run exactly this, with nothing before or after it:"
+  echo "  bash $(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+  echo "If that also ends here, ask for approval to run it outside the sandbox."
+  exit 1
+fi
+
 # 0. Skill self-update (see self_update.sh). An update may replace THIS running
 #    file, so after one we exec a fresh copy, never read further from a stale offset.
 if [[ -z "${TL_SKILL_NO_UPDATE:-}" && -f "$(dirname "$0")/self_update.sh" ]]; then
