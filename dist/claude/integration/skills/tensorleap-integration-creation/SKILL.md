@@ -1387,10 +1387,13 @@ refused → wait a minute and rerun it. If they have no such email and more than
    - Claude Code: `/exit`, then `claude --continue`.
    - Codex: `/quit`, then `codex resume --last`.
    - Cursor CLI: exit, then `cursor-agent resume`.
-   - VS Code (Copilot): quit VS Code completely (Reload Window is not enough),
-     reopen it, open this chat again and ask again. If the chat then shows "The MCP
-     server tensorleap ... Start it now?", click it and choose Trust: the tools
-     start only after that.
+   - VS Code (Copilot), give all four steps in this order:
+     1. Quit VS Code completely (Reload Window is not enough), reopen it and
+        open this chat.
+     2. Ask again. The line in step 3 shows only after you ask.
+     3. When the chat shows "The MCP server tensorleap ... Start it now?", click it
+        right away and choose Trust.
+     4. If I still say the tools are missing, ask once more without quitting.
    - Any other assistant: restart it.
 
    If the tools are still missing after the reload, `leap mcp config` connects
