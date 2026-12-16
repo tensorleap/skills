@@ -62,6 +62,11 @@ Hard rules:
 - **Relay leap's next steps.** When a `leap` command ends with a next-step paragraph (it starts
   `Next,`, `Then,` or `When the evaluation finishes,`) or a license activation line, show that
   text to the user word for word: it is written for them, and the CLI prints each one only once.
+  If you did not see how `leap server install` or `reinstall` ended (the terminal was lost, your
+  session restarted, the output was cut), read `<data-dir>/next-steps.txt` (it holds those
+  closing lines; `leap server info` shows the data dir) and relay it the same way. No such file
+  (an older leap) → tell the user to open the server's address and register; the signup and
+  activation pages give the other steps.
 - **Run every `leap` command on its own:** no `| grep`, `| tail`, `; echo …`, `&& …` or
   `$(leap …)` around it. Codex runs `leap` outside its sandbox only when a rule allows `leap`
   and the whole command is that `leap` command. **Under Codex** that also rules out `&` and
@@ -650,6 +655,9 @@ Until the image phase finishes there is no cluster yet, so this correctly answer
 5. CLI auth: **sign the CLI in yourself**, but **don't start the sign-in here: the user
    registers first.** Start it when they come back, or when a command says `Not signed in`.
    Don't look for API keys, passwords or config files, and don't ask the user to run the login.
+   When they come back, whatever they write ("continue", "done"), this sign-in is all you do
+   in that turn. Don't start the integration that the installer's closing lines mention, read
+   its skill or open the repo's files: the user starts it with that prompt.
    1. Start `leap auth login <url> --non-interactive < /dev/null` as a **background** command.
       It tries to open the sign-in page in the user's browser, prints the page's link, and waits
       up to 5 minutes. **VS Code (GitHub Copilot):** run exactly this command with your terminal
@@ -661,7 +669,9 @@ Until the image phase finishes there is no cluster yet, so this correctly answer
    3. **End your turn right after that message.** Don't wait for the login in this turn, poll
       it, or prepare the next step. The login keeps running, and your assistant wakes you when
       it exits. If the user writes first, run `leap auth whoami`.
-   4. When you're woken: `Saved credentials` → go on. `failed to get API key: timeout` (no
+   4. When you're woken: `Saved credentials` → tell the user the CLI is signed in, repeat the
+      installer's Activate line if `leap auth whoami` says the license is not activated, give
+      the integration prompt from its closing lines, and stop there. `failed to get API key: timeout` (no
       sign-in within 5 minutes; nothing is saved) → step 1 again, and send the new link.
 
    **Under Codex**, run it in the **foreground** instead, as the bare command
@@ -671,6 +681,14 @@ Until the image phase finishes there is no cluster yet, so this correctly answer
    to open the sign-in page in your browser; if you don't see it, open this link), tell them
    they have 5 minutes to sign in, and wait for that command until it prints
    `Saved credentials`.
+   **After `Saved credentials`** (either way), call `tl_status` once: it connects the
+   Tensorleap tools to the server you just signed in to. Then call `tl_list_projects`. It
+   answers → say nothing about it and go on. It is not among your tools, or the call says
+   the tool is not found → your assistant did not pick up the new tools, even if `tl_status`
+   says they are there: before anything else, tell the user to reload
+   now, with their assistant's step, which keeps this chat (Codex: `/quit`, then
+   `codex resume --last`; Cursor CLI: exit, then `cursor-agent resume`; any other
+   assistant: restart it), and end your turn. No Tensorleap tool at all → skip this check.
    Never ask the user to type `! leap auth login …` into the assistant's prompt: that has no
    keyboard input, so the interactive login dies with `EOF`. On a CLI that answers
    `unknown flag: --non-interactive`, ask the user to run `leap auth login <url>` in their own

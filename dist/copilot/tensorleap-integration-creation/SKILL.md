@@ -147,6 +147,16 @@ user to type `! leap auth login …` into your prompt: it has no keyboard input
 there and dies with `EOF`. On `unknown flag: --non-interactive` (an older CLI),
 ask the user to run `leap auth login <url>` in their own terminal instead.
 
+**After `Saved credentials`** (either way), call `tl_status` once: it connects
+the Tensorleap tools to the server you just signed in to. Then call
+`tl_list_projects`. It answers → say nothing about it and go on. It is not
+among your tools, or the call says the tool is not found → your assistant did
+not pick up the new tools, even if `tl_status` says they are there: before
+anything else, tell the user to reload now, with their assistant's step, which keeps
+this chat (Codex: `/quit`, then `codex resume --last`; Cursor CLI: exit, then
+`cursor-agent resume`; any other assistant: restart it), and end your turn. No
+Tensorleap tool at all → skip this check.
+
 ## Starting point: usually an existing repo
 
 The classic activation is **inside the customer's existing repo** (or one the user
@@ -1364,9 +1374,10 @@ refused → wait a minute and rerun it. If they have no such email and more than
    seeded random draw, write the ids to `tensorleap/subsample_ids.json`, and
    re-push. Offer to do it; don't do it unasked. Say this, and make the
    offer, after the analysis report is handed over (step 7), so the report
-   comes first. If the MCP tools aren't
-   available (none, or only `tl_status`), say the check was skipped and give the
-   user the reload step for their assistant, which keeps this chat:
+   comes first. If only `tl_status` is listed,
+   call it once: it connects, and the other tools appear. If they are still
+   missing after that call, or no Tensorleap tool is listed at all, say the
+   check was skipped and give the user the reload step for their assistant, which keeps this chat:
    - Claude Code: `/exit`, then `claude --continue`.
    - Codex: `/quit`, then `codex resume --last`.
    - Cursor CLI: exit, then `cursor-agent resume`.

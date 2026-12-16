@@ -9,7 +9,7 @@
       "name": "integration",
       "source": "./dist/claude/integration",
       "description": "Tensorleap's AI-assistant skills for authoring and debugging Tensorleap integrations.",
-      "version": "0.11.4",
+      "version": "0.11.9",
       "author": {
         "name": "Tensorleap"
       },
@@ -20,7 +20,7 @@
       "name": "installer",
       "source": "./dist/claude/installer",
       "description": "Tensorleap's AI-assistant skill for installing, upgrading, and troubleshooting a Tensorleap server on your own machine.",
-      "version": "0.1.18",
+      "version": "0.1.22",
       "author": {
         "name": "Tensorleap"
       },
@@ -31,7 +31,7 @@
       "name": "analysis",
       "source": "./dist/claude/analysis",
       "description": "Tensorleap's AI-assistant skills for analyzing platform results: insights reports with evidence, sample visualizations, and action items; and fixing the failure modes found, through a plan the user approves.",
-      "version": "0.6.4",
+      "version": "0.6.6",
       "author": {
         "name": "Tensorleap"
       },
