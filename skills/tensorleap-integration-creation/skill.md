@@ -12,7 +12,7 @@ description: >
   custom Keras layers). Drives a progressive author -> run -> read -> fix loop
   and keeps the integration runnable at every step.
 group: tensorleap
-version: 0.12.6
+version: 0.12.8
 globs: ["leap_integration.py", "leap.yaml"]
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -1394,7 +1394,9 @@ refused → wait a minute and rerun it. If they have no such email and more than
    - Codex: `/quit`, then `codex resume --last`.
    - Cursor CLI: exit, then `cursor-agent resume`.
    - VS Code (Copilot): quit VS Code completely (Reload Window is not enough),
-     reopen it and open this chat again.
+     reopen it, open this chat again and ask again. If the chat then shows "The MCP
+     server tensorleap ... Start it now?", click it and choose Trust: the tools
+     start only after that.
    - Any other assistant: restart it.
 
    If the tools are still missing after the reload, `leap mcp config` connects

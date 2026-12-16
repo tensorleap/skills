@@ -11,7 +11,7 @@ description: >
   report to the project's Reports tab, with evidence, the samples behind
   each finding, and concrete action items for an ML engineer.
 group: tensorleap
-version: 0.6.6
+version: 0.6.7
 globs: ["leap.yaml"]
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -118,7 +118,9 @@ keeps this chat:
 - Codex: `/quit`, then `codex resume --last`.
 - Cursor CLI: exit, then `cursor-agent resume`.
 - VS Code (Copilot): quit VS Code completely (Reload Window is not enough),
-  reopen it and open this chat again.
+  reopen it, open this chat again and ask again. If the chat then shows "The MCP
+  server tensorleap ... Start it now?", click it and choose Trust: the tools
+  start only after that.
 - Devin: start a new session (this one cannot pick up a new MCP server).
 - Any other assistant: restart it.
 

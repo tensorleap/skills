@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-analysis -->
-<!-- Tensorleap skill 'tensorleap-analysis' v0.6.6, generated from skills/tensorleap-analysis/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-analysis' v0.6.7, generated from skills/tensorleap-analysis/skill.md; do not edit here. -->
 # Analyzing Tensorleap results
 
 You produce a report the team reads in the project's Reports tab (plus a
@@ -99,7 +99,9 @@ keeps this chat:
 - Codex: `/quit`, then `codex resume --last`.
 - Cursor CLI: exit, then `cursor-agent resume`.
 - VS Code (Copilot): quit VS Code completely (Reload Window is not enough),
-  reopen it and open this chat again.
+  reopen it, open this chat again and ask again. If the chat then shows "The MCP
+  server tensorleap ... Start it now?", click it and choose Trust: the tools
+  start only after that.
 - Devin: start a new session (this one cannot pick up a new MCP server).
 - Any other assistant: restart it.
 

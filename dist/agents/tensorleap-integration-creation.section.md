@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-integration-creation -->
-<!-- Tensorleap skill 'tensorleap-integration-creation' v0.12.6, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-integration-creation' v0.12.8, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
 # Writing a Tensorleap integration
 
 You are authoring `leap_integration.py` (the decorator-based style), not the
@@ -1374,7 +1374,9 @@ refused → wait a minute and rerun it. If they have no such email and more than
    - Codex: `/quit`, then `codex resume --last`.
    - Cursor CLI: exit, then `cursor-agent resume`.
    - VS Code (Copilot): quit VS Code completely (Reload Window is not enough),
-     reopen it and open this chat again.
+     reopen it, open this chat again and ask again. If the chat then shows "The MCP
+     server tensorleap ... Start it now?", click it and choose Trust: the tools
+     start only after that.
    - Any other assistant: restart it.
 
    If the tools are still missing after the reload, `leap mcp config` connects
