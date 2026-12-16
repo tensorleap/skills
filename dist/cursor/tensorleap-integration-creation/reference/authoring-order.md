@@ -8,8 +8,8 @@ production code.
 
 `leap_integration.py` and `leap.yaml` sit at the **repo root** (the tooling
 requires them there); the component modules and `project_config.yaml` go under
-**`tensorleap/`**; `requirements.txt` stays at the **root**. Each decorator lives
-in its component file, all imported into the entry file:
+**`tensorleap/`**; `tensorleap_requirements.txt` sits at the **root**. Each decorator
+lives in its component file, all imported into the entry file:
 
 - `tensorleap/preprocess.py` → `@tensorleap_preprocess`
 - `tensorleap/encoders.py` → input + GT encoders
@@ -474,8 +474,8 @@ other metrics are optional.
 ## leap.yaml
 
 Lives at the **repo root**; `entryFile` and every `include` path are relative to
-the root. The entry file and `requirements.txt` are at root; the component modules
-and `project_config.yaml` are under `tensorleap/`. Run `leap push` from the repo
+the root. The entry file and `tensorleap_requirements.txt` are at root; the component
+modules and `project_config.yaml` are under `tensorleap/`. Run `leap push` from the repo
 root.
 
 ```yaml
@@ -484,7 +484,7 @@ pythonVersion: py310        # match the project's runtime (py310/py311/...), not
 include:
   - leap.yaml
   - leap_integration.py     # entry file (root)
-  - requirements.txt        # deps the platform installs with pip (root; export from poetry/uv if needed)
+  - tensorleap_requirements.txt  # deps the platform installs with pip (root), not the customer's requirements.txt
   - tensorleap/**           # component modules + project_config.yaml (preprocess/encoders/metrics/...)
   - tokenizer/**            # tokenizer / vocab assets (wherever they live)
   # any extra helper modules the integration imports — under tensorleap/ if you
@@ -503,8 +503,9 @@ runtime (`py310`, `py311`, …; whatever `code_loader` and the model/runtime dep
 support — it is not fixed to 3.10). A locally-readable but un-included file makes
 local validation pass while platform parsing fails.
 
-Dependencies ship as a **`requirements.txt`** in `include`: the platform pip-installs
-them additively on top of its Linux/aarch64 base image. Build the list from what the
+Dependencies ship as a **`tensorleap_requirements.txt`** in `include`: the platform
+pip-installs them additively on top of its Linux/aarch64 base image, and never looks at
+the customer's `requirements.txt`, which you leave unchanged. Build the list from what the
 integration imports at runtime (not the training/dev stack) and let pip resolve the
 transitives; do **not** rely on `pyproject.toml`/`poetry.lock` — the platform's poetry
 path resolves against the base image's own pyproject, so your deps wouldn't install.
@@ -519,7 +520,7 @@ runtime-fetched from a remote store — so `preprocess()`/encoders read it from 
 config-driven data root rather than a bundled file).
 
 If the integration reads a **remote store**, add its client dep (e.g. `boto3` /
-`s3fs`) to `requirements.txt`, and register the store credential as `AUTH_SECRET`
+`s3fs`) to `tensorleap_requirements.txt`, and register the store credential as `AUTH_SECRET`
 via `leap secrets create` + `leap secrets set` (writes `secretId` into `leap.yaml`
 for auto-injection). (`projectId` / `secretId` / `branch` are managed by the
 platform.)

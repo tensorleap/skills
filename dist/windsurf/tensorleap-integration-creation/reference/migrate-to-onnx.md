@@ -43,7 +43,7 @@ will push.
 ## A. Export a Keras / TensorFlow model to ONNX
 
 1. **Install the exporter in the project environment only** (not in
-   `requirements.txt`: the platform never needs it): `tf2onnx` with the
+   `tensorleap_requirements.txt`: the platform never needs it): `tf2onnx` with the
    TensorFlow version the model was saved with. Exporting is a one-time local
    step.
 2. **Export with a dynamic batch** and opset 17:
@@ -90,7 +90,7 @@ will push.
    ```
    In `@tensorleap_integration_test` replace `model(x)` / `model.predict(x)`
    with `model.run(None, {model.get_inputs()[0].name: x})[i]`. Remove
-   `tensorflow` / `keras` from `requirements.txt` unless the integration
+   `tensorflow` / `keras` from `tensorleap_requirements.txt` unless the integration
    code still imports them (a custom loss written with `tf` ops still works: the
    platform passes numpy arrays and converts a returned tensor to numpy).
 5. Keep the original Keras file where it was. Push the `.onnx` with `-m`.
