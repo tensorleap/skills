@@ -71,6 +71,8 @@
 #      local server must be installed/started; relay guidance and STOP.
 #      (If TL_TOPOLOGY=local was forced, the explicit choice wins: no server is a
 #      plain blocker -> exit 2, not this remote question.)
+#   7  NOT CHECKED: run inside Codex's sandbox, which cannot reach the server. Run the
+#      printed command as it is.
 #
 set -uo pipefail
 
@@ -80,6 +82,14 @@ pass(){ printf '  [PASS] %-24s %s\n' "$1" "$2"; }
 fail(){ printf '  [FAIL] %-24s %s\n' "$1" "$2"; }
 note(){ printf '         -> %s\n' "$1"; }
 blocked(){ echo; echo "BLOCKED — do not begin authoring. Resolve the item above and re-run preflight."; exit 2; }
+
+if [[ -n "${CODEX_SANDBOX_NETWORK_DISABLED:-}" ]] && grep -qs '^NoNewPrivs:[[:space:]]*1' /proc/self/status; then
+  echo "NOT CHECKED: Codex ran this inside its sandbox, where the Tensorleap server is out of reach."
+  echo "Run exactly this, with nothing before or after it:"
+  echo "  bash $(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+  echo "If that also ends here, ask for approval to run it outside the sandbox."
+  exit 7
+fi
 
 # 0. Skill self-update (see self_update.sh).
 #    An update may replace THIS running file, so after one we exec a fresh

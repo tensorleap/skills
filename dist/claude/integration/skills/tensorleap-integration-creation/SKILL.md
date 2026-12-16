@@ -342,6 +342,12 @@ repo root:
 scripts/preflight.sh        # CLI defaults to `leap`; set TL_CLI=leapdev to override
 ```
 
+**Under Codex**, run it as `bash <this skill's absolute dir>/scripts/preflight.sh`,
+exactly that, with nothing before or after it (no `VAR=…`, `cd …`, `&&`, `|` or
+redirection). The rule from `leap mcp config codex` then lets it run outside the sandbox
+without asking. Inside the sandbox it cannot reach the server, so it checks nothing and prints
+the command to run instead (exit 7): run that before asking the user anything.
+
 It verifies the platform prerequisites that need **no Python environment** (so it
 runs before the project env exists): the CLI is on PATH, which **server topology**
 the CLI points at (local vs remote — see the decision below), and — for a

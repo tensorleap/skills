@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-install -->
-<!-- Tensorleap skill 'tensorleap-install' v0.1.22, generated from skills/tensorleap-install/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-install' v0.1.23, generated from skills/tensorleap-install/skill.md; do not edit here. -->
 # Install Tensorleap
 
 `leap server install` creates a single-node k3d Kubernetes cluster inside Docker, then installs
@@ -161,6 +161,11 @@ reason an install call is wasted is that IT hasn't prepared the machine. Hand ov
 Quick path: `bash <this skill's dir>/.tensorleap/scripts/install_preflight.sh` (use the skill's
 absolute path — your shell's cwd is the user's project, not the skill) runs every read-only check in this
 step and prints a report; the sections below explain how to read it and what to fix.
+**Under Codex**, run it as exactly that command, with the skill's absolute path and nothing
+before or after it (no `VAR=…`, `cd …`, `&&`, `|` or redirection). The rule from
+`leap mcp config codex` then lets it run outside the sandbox without asking. Inside the sandbox
+Docker, the GPU and the server are out of reach, so it checks nothing and prints the command to
+run instead: run that, and don't probe Docker or the GPU yourself.
 It first moves this skill to the version the installed leap CLI ships with. A `Tensorleap skill:
 updating …` line means the skill's files were just refreshed: re-read this file before continuing.
 A `NOTE:` line is for the user: relay it, and when it asks for approval of a project-local update,
