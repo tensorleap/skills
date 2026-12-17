@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-integration-creation -->
-<!-- Tensorleap skill 'tensorleap-integration-creation' v0.12.9, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-integration-creation' v0.13.0, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
 # Writing a Tensorleap integration
 
 You are authoring `leap_integration.py` (the decorator-based style), not the
@@ -438,6 +438,10 @@ prints a `Global KPIs` line from `leap version -o json` (`serverLevel`), for a
 local and a remote server alike; an unknown level = DISABLED. When DISABLED,
 add no `GlobalKpiElement` key. Preflight checks only the server; the local env
 must separately have `code-loader` **≥ 1.0.223** — pin it in the project env.
+
+**Compare link gate.** The comparison link after an evaluation (Deploy, step 7)
+needs a server at skills level **≥ 5**. Preflight prints a `Compare link` line
+the same way; an unknown level = DISABLED.
 
 ## Data delivery (how the dataset reaches the code)
 
@@ -1328,6 +1332,16 @@ refused → wait a minute and rerun it. If they have no such email and more than
      user, and offer the next step: a Tensorleap analysis report of this
      version (the `tensorleap-analysis` skill). Start it only if they say
      yes.
+     **Compare with the previous version** — before the analysis is started or
+     offered. When the `Compare link` line (Preflight gate) said ENABLED and
+     `tl_compare_link` is listed, call it with the project and this version
+     (no `referenceVersionId`: it picks the same person's previous evaluated
+     version). With a link: one sentence naming the two versions, the link,
+     and one line that **Download HTML** in the view is how to send it on;
+     add no failure-mode verdicts of your own. A refusal (e.g. no earlier
+     evaluated version): its reason in one sentence. Gate DISABLED or the tool
+     not listed: one line, "Ask me to compare it with the previous version.",
+     with no reload step and no error.
    - **`FAILED`** (`stage=push` or `stage=evaluate`; `run_status` is `FAILED`,
      `STOPPED` or `TERMINATED`) → the watcher printed the run's `errorReport`,
      `hints` and the last log lines. Read the earliest real error (pull more with
