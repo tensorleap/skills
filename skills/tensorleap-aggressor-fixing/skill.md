@@ -6,7 +6,7 @@ description: >
   failure mode, improve a failing insight, or decide what to do after a
   Tensorleap analysis.
 group: tensorleap
-version: 0.2.2
+version: 0.3.0
 globs: ["leap.yaml"]
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -70,9 +70,16 @@ platform. Internal terms never reach the user.
 1. Run `bash {{scripts_dir}}/self_update.sh`. Exit 0: nothing to do. Exit 10:
    the skill's files were just refreshed; re-read this file and start over.
    Relay any `NOTE:` line to the user.
-2. Run `bash {{scripts_dir}}/compat_check.sh 3`. A `WARNING:` line means
+2. Run `bash {{scripts_dir}}/compat_check.sh 5`. A `WARNING:` line means
    this skill needs a newer Tensorleap server than the user has: tell the
-   user what it says, then continue.
+   user what it says, then continue. It also turns off the comparison links
+   (sections 8 and 9).
+
+**Comparison link** (sections 8 and 9). With no `WARNING:` line and
+`tl_compare_link` listed, call it and give the link it returns, naming the two
+versions; add no failure-mode verdicts of your own. A refusal: its reason in
+one sentence. Otherwise one line instead, "Ask me to compare it with the
+previous version.", with no reload step and no error.
 
 ## 1. Read
 
@@ -278,8 +285,10 @@ applies.
    different fix, or a Tensorleap evaluation of this model. Give the check's
    numbers with it.
 4. **After a Tensorleap evaluation:** push the model as a new version of the
-   same project, evaluate it with the user's settings, and repeat the
-   insight runs on the same slices (`runs` in `fixing.json`). Match the new
+   same project, evaluate it with the user's settings, give the comparison
+   link for the new version against the one before it (`tl_compare_link`
+   with no `referenceVersionId`, section 0), then repeat the insight runs on
+   the same slices (`runs` in `fixing.json`). Match the new
    insights to the earlier
    targets by members, not by number. When a group returns with most of its
    members after a fix aimed at it, consider why before choosing again. Look
@@ -310,6 +319,9 @@ was checked, why we stop or switch, and what would change the answer.
 Against the user's model: global KPI, each target insight, the guard, the
 confidence of each number, what was not done, and the next step. For a solved
 insight that carries `automatic_tests`, offer the platform's regression test.
+Give the comparison link for the final version against the user's model
+(`referenceVersionId` = the version you started from), section 0, so the
+user can send the whole effort on with **Download HTML** in the view.
 
 Every decision is made on validation. At the end only, and only if the
 user agrees, report the test KPI once as a final check; nothing is

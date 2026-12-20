@@ -101,7 +101,8 @@ fi
 
 # Skills level this skill needs from the server (see compat_check.sh).
 # 4: an evaluation stores GlobalKpiElement rows (the Global KPIs line below).
-TL_CLI="$TL_CLI" bash "$(dirname "$0")/compat_check.sh" 4
+# 5: tl_compare_link (the Compare link line below).
+TL_CLI="$TL_CLI" bash "$(dirname "$0")/compat_check.sh" 5
 
 # Record the run's start (one skill_run event with the leap CLI's device/user id; TL_DISABLE_ANALYTICS=1 turns it off).
 record_start() { python3 "$(dirname "$0")/skill_run.py" tensorleap-integration-creation started --exit-code "$1" >/dev/null 2>&1 || true; }
@@ -129,6 +130,15 @@ elif (( SRV_LEVEL < GLOBAL_KPIS_MIN_LEVEL )); then
   pass "Global KPIs" "DISABLED (server skills level $SRV_LEVEL < $GLOBAL_KPIS_MIN_LEVEL) — add no GlobalKpiElement KPI"
 else
   pass "Global KPIs" "ENABLED (server skills level $SRV_LEVEL)"
+fi
+
+COMPARE_LINK_MIN_LEVEL=5
+if [[ ! "$SRV_LEVEL" =~ ^[0-9]+$ ]]; then
+  pass "Compare link" "DISABLED (server skills level unknown) — after an evaluation, suggest the comparison in one line"
+elif (( SRV_LEVEL < COMPARE_LINK_MIN_LEVEL )); then
+  pass "Compare link" "DISABLED (server skills level $SRV_LEVEL < $COMPARE_LINK_MIN_LEVEL) — after an evaluation, suggest the comparison in one line"
+else
+  pass "Compare link" "ENABLED (server skills level $SRV_LEVEL)"
 fi
 
 # 2. Topology (the API URL from whoami decides which server the CLI talks to) --
