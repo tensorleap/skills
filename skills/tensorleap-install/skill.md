@@ -12,7 +12,7 @@ description: >
   each action's setup in the data dir's install-notes.md so later upgrades and
   reinstalls reuse that context.
 group: tensorleap
-version: 0.1.23
+version: 0.1.24
 globs: []
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -693,7 +693,12 @@ Until the image phase finishes there is no cluster yet, so this correctly answer
    says they are there: before anything else, tell the user to reload
    now, with their assistant's step, which keeps this chat (Codex: `/quit`, then
    `codex resume --last`; Cursor CLI: exit, then `cursor-agent resume`; any other
-   assistant: restart it), and end your turn. No Tensorleap tool at all → skip this check.
+   assistant: restart it), and end your turn. VS Code (Copilot) is the exception: a
+   reopened chat never shows "Start it now?", so tell the user to quit VS Code
+   completely (Reload Window is not enough), reopen it, start a new chat, paste the
+   integration prompt there, then click "The MCP server tensorleap ... Start it now?"
+   and choose Trust. Don't decide from a `mcp.json` that the server is not set up: on
+   VS Code 1.142 and later `leap mcp config` puts it in `~/.copilot/mcp-config.json`. No Tensorleap tool at all → skip this check.
    Never ask the user to type `! leap auth login …` into the assistant's prompt: that has no
    keyboard input, so the interactive login dies with `EOF`. On a CLI that answers
    `unknown flag: --non-interactive`, ask the user to run `leap auth login <url>` in their own
