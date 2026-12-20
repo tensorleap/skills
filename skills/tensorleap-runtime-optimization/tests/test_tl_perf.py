@@ -319,6 +319,25 @@ class PushUploadCheckTest(unittest.TestCase):
             self.assertFalse(tl_perf.push_would_upload(root, "tensorleap/runtime-optimization/runs/001/a.npz"))
             self.assertTrue(tl_perf.push_would_upload(root, "leap_integration.py"))
 
+    def test_flow_lists_comments_and_braces(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "include: [leap_integration.py, 'tensorleap/*.py']  # code only\n")
+            self.assertFalse(tl_perf.push_would_upload(root, "tensorleap/runtime-optimization/a.npz"))
+            self.assertTrue(tl_perf.push_would_upload(root, "tensorleap/preprocess.py"))
+            self.write(root, "include:\n    - tensorleap/**   # everything\n"
+                             "exclude: [tensorleap/runtime-optimization/**]\n")
+            self.assertFalse(tl_perf.push_would_upload(root, "tensorleap/runtime-optimization/a.npz"))
+            self.write(root, "include:\n  - '{src,tensorleap}/**'\nexclude:\n  - tensorleap/runtime-optimization/**  # x\n")
+            self.assertFalse(tl_perf.push_would_upload(root, "tensorleap/runtime-optimization/a.npz"))
+            self.assertTrue(tl_perf.push_would_upload(root, "src/model.py"))
+            self.assertFalse(tl_perf.push_would_upload(root, "other/model.py"))
+
+    def test_dot_slash_exclude_does_not_exclude(self):
+        """leap push joins include patterns to the project dir but matches excludes as written."""
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "include:\n  - ./tensorleap/**\nexclude:\n  - ./tensorleap/runtime-optimization/**\n")
+            self.assertTrue(tl_perf.push_would_upload(root, "tensorleap/runtime-optimization/a.npz"))
+
     def test_preflight_finding(self):
         class Args:
             out = tl_perf.DEFAULT_OUT

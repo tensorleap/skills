@@ -324,8 +324,18 @@ def read_entry_file(root):
     return "leap_integration.py"
 
 
+def _yaml_scalar(text):
+    """One plain or quoted YAML scalar, without a trailing ` # comment`."""
+    text = text.strip()
+    if text[:1] in ("'", '"'):
+        end = text.find(text[0], 1)
+        return text[1:end] if end > 0 else text[1:]
+    return re.split(r"\s+#", text, maxsplit=1)[0].strip()
+
+
 def read_leap_yaml_patterns(root):
-    """(include, exclude) glob lists from leap.yaml (plain line scan; no YAML dependency)."""
+    """(include, exclude) glob lists from leap.yaml: block lists (`- item`) and flow lists
+    (`key: [a, b]`), with comments (plain line scan; no YAML dependency)."""
     lists = {"include": [], "exclude": []}
     path = os.path.join(root, "leap.yaml")
     if not os.path.isfile(path):
@@ -337,24 +347,37 @@ def read_leap_yaml_patterns(root):
             if not stripped or stripped.startswith("#"):
                 continue
             if not line[:1].isspace() and not stripped.startswith("-"):
-                key = stripped.split(":", 1)[0].strip()
-                current = key if key in lists else None
+                key, _, rest = stripped.partition(":")
+                current = key.strip() if key.strip() in lists else None
+                rest = rest.strip()
+                if current and rest.startswith("["):
+                    body = rest[1:rest.rfind("]")] if "]" in rest else rest[1:]
+                    lists[current].extend(v for v in (_yaml_scalar(x) for x in body.split(",")) if v)
+                    current = None
                 continue
             if current and stripped.startswith("-"):
-                value = stripped[1:].strip().strip("'\"")
+                value = _yaml_scalar(stripped[1:])
                 if value:
                     lists[current].append(value)
     return lists["include"], lists["exclude"]
 
 
-def _glob_regex(pattern):
-    """A doublestar glob (what `leap push` matches leap.yaml patterns with) as a regex."""
+def _glob_regex(pattern, include=False):
+    """A doublestar glob (what `leap push` matches leap.yaml patterns with) as a regex. An
+    include pattern is joined to the project dir, which drops a leading `./`; an exclude
+    pattern is matched as written against the relative path, so `./x/**` excludes nothing."""
     pattern = pattern.replace("\\", "/")
-    if pattern.startswith("./"):
+    if include and pattern.startswith("./"):
         pattern = pattern[2:]
-    out, i = "", 0
+    out, i, depth = "", 0, 0
     while i < len(pattern):
-        if pattern.startswith("**/", i):
+        if pattern[i] == "{":
+            out, i, depth = out + "(?:", i + 1, depth + 1
+        elif pattern[i] == "}" and depth:
+            out, i, depth = out + ")", i + 1, depth - 1
+        elif pattern[i] == "," and depth:
+            out, i = out + "|", i + 1
+        elif pattern.startswith("**/", i):
             out, i = out + "(?:.*/)?", i + 3
         elif pattern.startswith("**", i):
             out, i = out + ".*", i + 2
@@ -375,7 +398,7 @@ def push_would_upload(root, rel_path):
         return None
     include, exclude = patterns
     rel_path = rel_path.replace(os.sep, "/")
-    if not any(_glob_regex(p).match(rel_path) for p in (include or ["**"])):
+    if not any(_glob_regex(p, include=True).match(rel_path) for p in (include or ["**"])):
         return False
     return not any(_glob_regex(p).match(rel_path) for p in exclude + [".tensorleap/**"])
 
@@ -387,7 +410,7 @@ def _upload_findings(args, findings):
     rel = os.path.relpath(os.path.abspath(out_dir(args)), os.path.abspath(args.root)).replace(os.sep, "/")
     if rel.startswith(".."):
         return
-    if push_would_upload(args.root, rel + "/runs/001/snapshot.npz"):
+    if push_would_upload(args.root, rel + "/runs/001/snapshot/snapshot.npz"):
         findings.append(finding(
             "warn", "push-uploads-artifacts",
             "leap.yaml would upload this tool's output dir (%s/) on the next `leap push`: its "
@@ -3625,17 +3648,32 @@ def pipeline_costs(p):
 
 
 def startup_seconds(p):
-    """Mean per-worker startup (import + preprocess). A job pays it at least once before
-    its first sample, so it is part of the expected total (as in score)."""
+    """Mean per-worker startup (import + preprocess). Every worker process pays it before its
+    first sample; expected totals multiply it by the worker count (see startup_workers)."""
     return (((p.get("startup") or {}).get("stats") or {}).get("mean")) or 0.0
 
 
+def positive_int(text):
+    """argparse type: an integer of at least 1."""
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more, got %s" % text)
+    return value
+
+
 def startup_workers(out, given=None):
-    """How many worker processes pay startup: --startup-workers when given, else the count
-    `score` recorded in score.json, else DEFAULT_STARTUP_WORKERS."""
+    """How many worker processes pay startup: --startup-workers when given, else the count the
+    latest `score` or `compare` run used (score.json / compare.json, newest first), else
+    DEFAULT_STARTUP_WORKERS. score, compare and report all resolve it here, so a count given
+    once holds for the rest of the loop."""
     if given:
         return given
-    return (_read_json(os.path.join(out, "score.json")) or {}).get("startup_workers") or DEFAULT_STARTUP_WORKERS
+    paths = [os.path.join(out, name) for name in ("score.json", "compare.json")]
+    for path in sorted((q for q in paths if os.path.isfile(q)), key=os.path.getmtime, reverse=True):
+        recorded = (_read_json(path) or {}).get("startup_workers")
+        if recorded:
+            return recorded
+    return DEFAULT_STARTUP_WORKERS
 
 
 def expected_total(p, costs, visualized, workers=DEFAULT_STARTUP_WORKERS):
@@ -4199,7 +4237,7 @@ def cmd_score(args):
         t_inf_source = "profile inference"
     n = sum((p.get("dataset") or {}).get("state_lengths", {}).values())
     nv = args.visualized_samples or n
-    workers = args.startup_workers or DEFAULT_STARTUP_WORKERS
+    workers = startup_workers(out, args.startup_workers)
     static = _read_json(args.static) if args.static else []
     evidence, notes = _evidence(p)
     costs = pipeline_costs(p)
@@ -5247,9 +5285,9 @@ def build_parser():
                    help="JSON list of static-read findings: [{handler, code, message}]")
     p.add_argument("--visualized-samples", type=int, default=None,
                    help="how many samples get visualized (default: all)")
-    p.add_argument("--startup-workers", type=int, default=None,
+    p.add_argument("--startup-workers", type=positive_int, default=None,
                    help="worker processes that each pay startup (import + preprocess) in the expected total "
-                        "(default: 4)")
+                        "(default: the count the latest score or compare used, else 4)")
     p.add_argument("--min-ratio", type=float, default=0.05,
                    help="below this cost ratio to inference a candidate is marked minor")
     p.add_argument("--top", type=int, default=15)
@@ -5290,9 +5328,9 @@ def build_parser():
     p.add_argument("--runtime-tolerance", type=float, default=None,
                    help="memory objective: allowed runtime increase (default from score's triage)")
     p.add_argument("--visualized-samples", type=int, default=None)
-    p.add_argument("--startup-workers", type=int, default=None,
+    p.add_argument("--startup-workers", type=positive_int, default=None,
                    help="worker processes that each pay startup (import + preprocess) in the expected total "
-                        "(default: the count score used, else 4)")
+                        "(default: the count the latest score or compare used, else 4)")
     p.add_argument("--correctness-fix", default=None, metavar="REASON",
                    help="keep this change as a correctness fix whatever the verdict (no gain, changed "
                         "outputs): records the reason; output changes are listed in the report")

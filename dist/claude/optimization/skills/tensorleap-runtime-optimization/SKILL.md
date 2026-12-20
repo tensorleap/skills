@@ -340,8 +340,8 @@ equivalence check only covers branches the sampled data executes.
    **Startup workers.** Every worker process Tensorleap starts runs import + preprocess
    again, so the expected total charges startup once per worker: 4 by default (a floor; the
    engine scales the generic pods with the load). When the user knows how many workers their
-   server runs, pass `--startup-workers <n>` to `score` and `compare` (`compare` and `report`
-   otherwise reuse the count `score` recorded) and state it in the report.
+   server runs, pass `--startup-workers <n>` to `score` (later `score`, `compare` and `report`
+   runs reuse the count last given) and state it in the report.
 3. Read, in this order:
    a. **worker failures / "not profiled"** lines → a component that crashes or can't be
       wired is fixed first (it breaks on the platform too);
