@@ -1224,7 +1224,8 @@ ensure a project, upload the model, run `leap push … --eval`). Only **hold and
 the code unpushed** if the user **explicitly asked** not to push yet (or to review
 first). If a project name is genuinely required and can't be inferred, create a
 sensible one or ask for just that — don't turn the whole push into a yes/no question.
-The only other question allowed before a push is step 4's additional-set check.
+The only other questions allowed before a push are step 4's additional-set check
+and a Real-sample check that stays low.
 
 **License not activated.** If a step below (`leap projects`, `leap secrets`,
 `leap push`) fails with "You have yet to activate your Tensorleap license…", the
