@@ -333,6 +333,26 @@ def _yaml_scalar(text):
     return re.split(r"\s+#", text, maxsplit=1)[0].strip()
 
 
+def _flow_items(body):
+    """A flow list's items, split on commas outside quotes and `{...}` (`'{a,b}.py'` is one item)."""
+    items, start, quote, depth = [], 0, None, 0
+    for j, ch in enumerate(body):
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in "'\"" and not body[start:j].strip():
+            quote = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}" and depth:
+            depth -= 1
+        elif ch == "," and not depth:
+            items.append(body[start:j])
+            start = j + 1
+    items.append(body[start:])
+    return items
+
+
 def read_leap_yaml_patterns(root):
     """(include, exclude) glob lists from leap.yaml: block lists (`- item`) and flow lists
     (`key: [a, b]`), with comments (plain line scan; no YAML dependency)."""
@@ -352,7 +372,7 @@ def read_leap_yaml_patterns(root):
                 rest = rest.strip()
                 if current and rest.startswith("["):
                     body = rest[1:rest.rfind("]")] if "]" in rest else rest[1:]
-                    lists[current].extend(v for v in (_yaml_scalar(x) for x in body.split(",")) if v)
+                    lists[current].extend(v for v in (_yaml_scalar(x) for x in _flow_items(body)) if v)
                     current = None
                 continue
             if current and stripped.startswith("-"):
@@ -365,13 +385,20 @@ def read_leap_yaml_patterns(root):
 def _glob_regex(pattern, include=False):
     """A doublestar glob (what `leap push` matches leap.yaml patterns with) as a regex. An
     include pattern is joined to the project dir, which drops a leading `./`; an exclude
-    pattern is matched as written against the relative path, so `./x/**` excludes nothing."""
+    pattern is matched as written against the relative path, so `./x/**` excludes nothing. A `{`
+    with no closing `}` is a plain character."""
     pattern = pattern.replace("\\", "/")
     if include and pattern.startswith("./"):
         pattern = pattern[2:]
+    opens, closed = [], set()
+    for j, ch in enumerate(pattern):
+        if ch == "{":
+            opens.append(j)
+        elif ch == "}" and opens:
+            closed.add(opens.pop())
     out, i, depth = "", 0, 0
     while i < len(pattern):
-        if pattern[i] == "{":
+        if pattern[i] == "{" and i in closed:
             out, i, depth = out + "(?:", i + 1, depth + 1
         elif pattern[i] == "}" and depth:
             out, i, depth = out + ")", i + 1, depth - 1

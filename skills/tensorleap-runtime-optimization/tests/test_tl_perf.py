@@ -332,6 +332,22 @@ class PushUploadCheckTest(unittest.TestCase):
             self.assertTrue(tl_perf.push_would_upload(root, "src/model.py"))
             self.assertFalse(tl_perf.push_would_upload(root, "other/model.py"))
 
+    def test_braces_in_a_flow_list_stay_one_item(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "include: ['{leap_integration,utils}.py', \"a,b.py\", {src,lib}/**]\n")
+            self.assertEqual(tl_perf.read_leap_yaml_patterns(root)[0],
+                             ["{leap_integration,utils}.py", "a,b.py", "{src,lib}/**"])
+            self.assertTrue(tl_perf.push_would_upload(root, "utils.py"))
+            self.assertTrue(tl_perf.push_would_upload(root, "lib/x.py"))
+            self.assertFalse(tl_perf.push_would_upload(root, "tensorleap/runtime-optimization/a.npz"))
+
+    def test_unclosed_brace_is_a_plain_character(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "include:\n  - 'odd{name/**'\n  - '{a,b'\n")
+            self.assertTrue(tl_perf.push_would_upload(root, "odd{name/x.py"))
+            self.assertTrue(tl_perf.push_would_upload(root, "{a,b"))
+            self.assertFalse(tl_perf.push_would_upload(root, "tensorleap/runtime-optimization/a.npz"))
+
     def test_dot_slash_exclude_does_not_exclude(self):
         """leap push joins include patterns to the project dir but matches excludes as written."""
         with tempfile.TemporaryDirectory() as root:
