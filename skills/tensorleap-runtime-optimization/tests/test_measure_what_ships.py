@@ -123,7 +123,8 @@ class GateAndAcceptedRunTest(unittest.TestCase):
              "startup": {"stats": {"mean": 2.0}}}
         costs = {"generation": 0.1, "inference": 5.0, "metrics": 0.01, "visualizers": 0.5}
         self.assertAlmostEqual(tl_perf.model_total(p, costs), 50.0)
-        self.assertAlmostEqual(tl_perf.code_total(p, costs, 3), 2.0 + 10 * 0.11 + 3 * 0.5)
+        self.assertAlmostEqual(tl_perf.code_total(p, costs, 3),
+                               tl_perf.DEFAULT_STARTUP_WORKERS * 2.0 + 10 * 0.11 + 3 * 0.5)
 
     def test_score_and_report_read_the_accepted_run(self):
         with tempfile.TemporaryDirectory() as out:

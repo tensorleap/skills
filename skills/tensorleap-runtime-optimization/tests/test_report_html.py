@@ -139,8 +139,8 @@ class PriorityInTheReportTest(unittest.TestCase):
 
     def test_time_table_shares_and_floor_ratio(self):
         md = self.tl.render_report(self.doc, self.out)
-        self.assertIn("| generation | 4.000 ms | - | 11% | 4.0× |", md)
-        self.assertIn("| **expected total** | 4 s | - | 100% |  |", md)
+        self.assertIn("| generation | 4.000 ms | - | 4% | 4.0× |", md)   # startup 2 s × 4 workers is most of it
+        self.assertIn("| **expected total** | 10 s | - | 100% |  |", md)
 
 
 if __name__ == "__main__":

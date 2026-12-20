@@ -90,8 +90,9 @@ diagnostics `reads` and `repeated_calls`), `score.json` (ratio to inference, evi
   shapes or padding widths over all rows); read only the needed columns
   (`df[col].to_numpy()`); parse each distinct value once (`pd.unique`, then map back);
   replace per-group masks with one `groupby` or one stable sort + segment boundaries.
-- **Verify:** identical sample ids and outputs. Startup counts once in the expected total
-  (`score` / `compare`), so on small datasets a preprocess fix is often the biggest win.
+- **Verify:** identical sample ids and outputs. Startup counts once per worker in the
+  expected total (`score` / `compare`, `--startup-workers`, default 4), so on small datasets
+  a preprocess fix is often the biggest win.
 
 ## F. Memory
 

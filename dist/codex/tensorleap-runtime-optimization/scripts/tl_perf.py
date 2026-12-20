@@ -64,6 +64,11 @@ EXIT_RUNTIME_REGRESSION = 12
 EXIT_BATCH_UNSUPPORTED = 13
 
 DEFAULT_OUT = os.path.join("tensorleap", "runtime-optimization")
+# Tensorleap runs import + preprocess again in every worker process it starts: the evaluation
+# pod, each generic-process pod (the engine scales these with the load, up to 30 per job) and
+# the visualizer workers. Expected totals charge startup this many times; 4 is a conservative
+# floor. Pass --startup-workers with the count the user's server runs when it is known.
+DEFAULT_STARTUP_WORKERS = 4
 # 2: float16 metric/loss inputs, losses one sample at a time (profiles without "format" are 1)
 PROFILE_FORMAT = 2
 DEFAULT_BATCH_SIZES = "1,2,4,8,16,32,64"
@@ -317,6 +322,78 @@ def read_entry_file(root):
                     if value:
                         return value
     return "leap_integration.py"
+
+
+def read_leap_yaml_patterns(root):
+    """(include, exclude) glob lists from leap.yaml (plain line scan; no YAML dependency)."""
+    lists = {"include": [], "exclude": []}
+    path = os.path.join(root, "leap.yaml")
+    if not os.path.isfile(path):
+        return None
+    current = None
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if not line[:1].isspace() and not stripped.startswith("-"):
+                key = stripped.split(":", 1)[0].strip()
+                current = key if key in lists else None
+                continue
+            if current and stripped.startswith("-"):
+                value = stripped[1:].strip().strip("'\"")
+                if value:
+                    lists[current].append(value)
+    return lists["include"], lists["exclude"]
+
+
+def _glob_regex(pattern):
+    """A doublestar glob (what `leap push` matches leap.yaml patterns with) as a regex."""
+    pattern = pattern.replace("\\", "/")
+    if pattern.startswith("./"):
+        pattern = pattern[2:]
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif pattern[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        elif pattern[i] == "?":
+            out, i = out + "[^/]", i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile(out + "$")
+
+
+def push_would_upload(root, rel_path):
+    """Whether `leap push` from `root` would upload `rel_path`: matched by an include pattern
+    (none listed = everything) and by no exclude pattern. None without a leap.yaml."""
+    patterns = read_leap_yaml_patterns(root)
+    if patterns is None:
+        return None
+    include, exclude = patterns
+    rel_path = rel_path.replace(os.sep, "/")
+    if not any(_glob_regex(p).match(rel_path) for p in (include or ["**"])):
+        return False
+    return not any(_glob_regex(p).match(rel_path) for p in exclude + [".tensorleap/**"])
+
+
+def _upload_findings(args, findings):
+    """tl_perf writes hundreds of MB of snapshots under its output dir. `leap push` does not read
+    the dir's .gitignore, so when leap.yaml's patterns reach it the next push uploads them all
+    and stops at a large-file prompt."""
+    rel = os.path.relpath(os.path.abspath(out_dir(args)), os.path.abspath(args.root)).replace(os.sep, "/")
+    if rel.startswith(".."):
+        return
+    if push_would_upload(args.root, rel + "/runs/001/snapshot.npz"):
+        findings.append(finding(
+            "warn", "push-uploads-artifacts",
+            "leap.yaml would upload this tool's output dir (%s/) on the next `leap push`: its "
+            "measurement files can reach hundreds of MB and the push stops at a large-file prompt. "
+            "Add this line under `exclude:` in leap.yaml (create the list if it is missing) and "
+            "commit it on its own: - %s/**" % (rel, rel), exclude_pattern="%s/**" % rel))
 
 
 def _state_name(state):
@@ -698,6 +775,7 @@ def cmd_preflight(args):
                                 "measurements will be noisy." % mem["available_gb"]))
     if report["disk"]["free_gb"] < 2:
         findings.append(finding("blocker", "low-disk", "Less than 2 GB free at %s." % report["disk"]["path"]))
+    _upload_findings(args, findings)
 
     integ = Integration(args.root, args.entry or read_entry_file(args.root))
     try:
@@ -3552,10 +3630,18 @@ def startup_seconds(p):
     return (((p.get("startup") or {}).get("stats") or {}).get("mean")) or 0.0
 
 
-def expected_total(p, costs, visualized):
+def startup_workers(out, given=None):
+    """How many worker processes pay startup: --startup-workers when given, else the count
+    `score` recorded in score.json, else DEFAULT_STARTUP_WORKERS."""
+    if given:
+        return given
+    return (_read_json(os.path.join(out, "score.json")) or {}).get("startup_workers") or DEFAULT_STARTUP_WORKERS
+
+
+def expected_total(p, costs, visualized, workers=DEFAULT_STARTUP_WORKERS):
     n = sum((p.get("dataset") or {}).get("state_lengths", {}).values())
     nv = visualized or n
-    return startup_seconds(p) + n * (costs["generation"] + costs["inference"] + costs["metrics"] +
+    return workers * startup_seconds(p) + n * (costs["generation"] + costs["inference"] + costs["metrics"] +
                                      costs.get("instances", 0.0)) + nv * costs["visualizers"]
 
 
@@ -3564,13 +3650,13 @@ def model_total(p, costs):
     return sum((p.get("dataset") or {}).get("state_lengths", {}).values()) * costs["inference"]
 
 
-def code_total(p, costs, visualized):
+def code_total(p, costs, visualized, workers=DEFAULT_STARTUP_WORKERS):
     """Expected seconds of the integration's own code: start-up (import + preprocess), encoders,
     metadata, element instances, metrics, losses and visualizers — everything but the model.
     This is what the runtime gate judges: on the platform the model runs in the evaluation pod
     (usually on a GPU) and the dataset code in the generic pods, so the model's local time —
     often CPU inference — says nothing about the server, while code time carries over."""
-    return expected_total(p, costs, visualized) - model_total(p, costs)
+    return expected_total(p, costs, visualized, workers) - model_total(p, costs)
 
 
 def _field_handler(field):
@@ -3710,13 +3796,14 @@ def cmd_compare(args):
                        "on the original code)" % tuple("float16" if a else "float32" for a in f16))
 
     bc, rc, cc = pipeline_costs(base_p), pipeline_costs(ref_p), pipeline_costs(cur_p)
-    bt = expected_total(base_p, bc, args.visualized_samples)
-    rt = expected_total(ref_p, rc, args.visualized_samples)
-    ct = expected_total(cur_p, cc, args.visualized_samples)
+    workers = startup_workers(out, args.startup_workers)
+    bt = expected_total(base_p, bc, args.visualized_samples, workers)
+    rt = expected_total(ref_p, rc, args.visualized_samples, workers)
+    ct = expected_total(cur_p, cc, args.visualized_samples, workers)
     # The gate judges the integration's own code only; the model's time is reported apart.
-    b_code = code_total(base_p, bc, args.visualized_samples)
-    r_code = code_total(ref_p, rc, args.visualized_samples)
-    c_code = code_total(cur_p, cc, args.visualized_samples)
+    b_code = code_total(base_p, bc, args.visualized_samples, workers)
+    r_code = code_total(ref_p, rc, args.visualized_samples, workers)
+    c_code = code_total(cur_p, cc, args.visualized_samples, workers)
     gain = (r_code - c_code) / r_code if r_code else 0.0            # this step
     cumulative = (b_code - c_code) / b_code if b_code else 0.0      # since the baseline
     rw = (ref_p.get("generation_sorted_what_if") or {}).get("per_sample_seconds") or {}
@@ -3802,6 +3889,7 @@ def cmd_compare(args):
         "per_sample_seconds": {"baseline": bc, "reference": rc, "current": cc},
         "startup_seconds_per_worker": {"baseline": startup_seconds(base_p), "reference": startup_seconds(ref_p),
                                        "current": startup_seconds(cur_p)},
+        "startup_workers": workers,
         "sorted_what_if_generation_mean": {"reference": rw.get("mean"), "current": cw.get("mean")},
         "equivalence_baseline": eq_dir,
         "expected_total_seconds": {"baseline": bt, "reference": rt, "current": ct},
@@ -4111,6 +4199,7 @@ def cmd_score(args):
         t_inf_source = "profile inference"
     n = sum((p.get("dataset") or {}).get("state_lengths", {}).values())
     nv = args.visualized_samples or n
+    workers = args.startup_workers or DEFAULT_STARTUP_WORKERS
     static = _read_json(args.static) if args.static else []
     evidence, notes = _evidence(p)
     costs = pipeline_costs(p)
@@ -4144,7 +4233,7 @@ def cmd_score(args):
     startup = (p.get("startup") or {}).get("stats") or {}
     if startup.get("n"):
         add("startup", "startup:preprocess", {"kind": "startup", "name": "import + preprocess",
-                                              "per_sample_mean_seconds": startup["mean"]}, 1)
+                                              "per_sample_mean_seconds": startup["mean"]}, workers)
     # an import no sample needs is start-up every worker pays for nothing (a lazy import of a
     # package the metrics or visualizers need only moves that cost: a memory candidate, not this)
     um = p.get("user_memory") or {}
@@ -4153,7 +4242,7 @@ def cmd_score(args):
         if f["class"] == "M1" and f.get("variant", "unused") == "unused" and sec and \
                 f["path"] not in {n for g in um.get("import_groups") or [] for n in g["packages"]}:
             add("startup", "startup:import:%s" % f["path"], {"kind": "startup", "name": "import %s" % f["path"],
-                                                             "per_sample_mean_seconds": sec}, 1)
+                                                             "per_sample_mean_seconds": sec}, workers)
             c = candidates[-1]
             c["evidence"] = [f["detail"], "importing it alone takes %s s per worker process" % sec]
             c["confidence"], c["priority"] = 0.8, c["expected_seconds"] * 0.8
@@ -4165,7 +4254,7 @@ def cmd_score(args):
             name = " + ".join(g["packages"])
             lazy = sorted(set(g["packages"]) - unused_names)
             add("startup", "startup:import:%s" % name, {"kind": "startup", "name": "import %s" % name,
-                                                         "per_sample_mean_seconds": g["seconds"]}, 1)
+                                                         "per_sample_mean_seconds": g["seconds"]}, workers)
             c = candidates[-1]
             c["evidence"] = ["packages that load each other: remove %s%s, in one change" % (
                                  ", ".join(unused_here), "; make lazy %s" % ", ".join(lazy) if lazy else ""),
@@ -4181,7 +4270,7 @@ def cmd_score(args):
               if costs["inference"] else (t_inf or 0) * n,
               "metrics": costs["metrics"] * n, "instances": costs["instances"] * n,
               "visualizers": costs["visualizers"] * nv,
-              "startup": startup.get("mean", 0.0)}
+              "startup": startup.get("mean", 0.0) * workers}
     grand = sum(totals.values()) or 1.0
     code_seconds = (grand - totals["inference"]) or 1.0
     for c in candidates:       # the PICK rule reads this share: the gate judges integration code only
@@ -4193,7 +4282,7 @@ def cmd_score(args):
                            args.amber_share, args.amber_holder_gb, priority=args.priority)
     report = {
         "t_inf_per_sample_mean_seconds": t_inf, "t_inf_source": t_inf_source,
-        "samples_total": n, "visualized_samples_assumed": nv,
+        "samples_total": n, "visualized_samples_assumed": nv, "startup_workers": workers,
         "producer_to_inference_ratio": costs["generation"] / t_inf if t_inf else None,
         "shares": {k: v / grand for k, v in totals.items()},
         "integration_code_seconds": code_seconds,
@@ -4592,6 +4681,7 @@ def _report_context(doc, out):
             "floor": _read_json(os.path.join(out, "floor.json")) or {},
             "fit": _read_json(os.path.join(out, "fit.json")) or {},
             "before": before, "after": after, "visualized": doc.get("visualized_samples"),
+            "startup_workers": startup_workers(out),
             "correctness": _correctness_log(out),
             "memory_status": (doc.get("memory") or {}).get("status") or
             (((_read_json(os.path.join(out, "score.json")) or {}).get("memory") or {}).get("status"))}
@@ -4629,15 +4719,16 @@ def _report_header(doc, ctx, priority):
 
 def _offline_facts(doc, ctx, priority, lead):
     before, after, vis = ctx["before"], ctx["after"], ctx["visualized"]
+    w = ctx.get("startup_workers") or DEFAULT_STARTUP_WORKERS
     runtime = memory = None
     if before:
-        bt = expected_total(before, pipeline_costs(before), vis)
+        bt = expected_total(before, pipeline_costs(before), vis, w)
         n = _n_samples(before)
         scope = "for %s samples%s, on this machine" % ("{:,}".format(n), ", %s visualized" % "{:,}".format(vis) if vis else "")
-        bcode = code_total(before, pipeline_costs(before), vis)
+        bcode = code_total(before, pipeline_costs(before), vis, w)
         if after:
-            at = expected_total(after, pipeline_costs(after), vis)
-            acode = code_total(after, pipeline_costs(after), vis)
+            at = expected_total(after, pipeline_costs(after), vis, w)
+            acode = code_total(after, pipeline_costs(after), vis, w)
             runtime = ("**Integration code time:** %.0f s → %.0f s (%+.0f%%) %s; with the model's inference, "
                        "%.0f s → %.0f s." % (bcode, acode, 100 * (acode - bcode) / bcode if bcode else 0, scope, bt, at))
         else:
@@ -4681,27 +4772,28 @@ def _time_section(doc, ctx):
     n = _n_samples(cur)
     nv = vis or n
     counts = {"generation": n, "inference": n, "metrics": n, "visualizers": nv}
-    total = expected_total(cur, cc, vis)
+    w = ctx.get("startup_workers") or DEFAULT_STARTUP_WORKERS
+    total = expected_total(cur, cc, vis, w)
     unit = ctx["floor"].get("t_inf_per_sample_mean_seconds") or cc["inference"]
     rows = []
     for block in ("generation", "inference", "metrics", "visualizers"):
         rows.append([block, fmt_ms(bc[block]) if bc else "-", fmt_ms(ac[block]) if ac else "-",
                      _pct_share(cc[block] * counts[block], total), _ratio(cc[block], unit)])
     su = startup_seconds(cur)
-    rows.append(["start-up (once per worker)", "%.1f s" % startup_seconds(before) if before else "-",
-                 "%.1f s" % startup_seconds(after) if after else "-", _pct_share(su, total), "-"])
+    rows.append(["start-up (per worker, × %d workers)" % w, "%.1f s" % startup_seconds(before) if before else "-",
+                 "%.1f s" % startup_seconds(after) if after else "-", _pct_share(su * w, total), "-"])
     rows.append(["**integration code** (all but inference: what the runtime gate judges)",
-                 "%.0f s" % code_total(before, bc, vis) if before else "-",
-                 "%.0f s" % code_total(after, ac, vis) if after else "-",
-                 _pct_share(code_total(cur, cc, vis), total), ""])
-    rows.append(["**expected total**", "%.0f s" % expected_total(before, bc, vis) if before else "-",
-                 "%.0f s" % expected_total(after, ac, vis) if after else "-", "100%", ""])
+                 "%.0f s" % code_total(before, bc, vis, w) if before else "-",
+                 "%.0f s" % code_total(after, ac, vis, w) if after else "-",
+                 _pct_share(code_total(cur, cc, vis, w), total), ""])
+    rows.append(["**expected total**", "%.0f s" % expected_total(before, bc, vis, w) if before else "-",
+                 "%.0f s" % expected_total(after, ac, vis, w) if after else "-", "100%", ""])
     return ["### Where the time goes", "",
             _md_table(["block", "before (per sample)", "after (per sample)", "share of the total%s" % (" (after)" if after else ""),
                        "× model floor"], rows), "",
             "Expected total = %s samples × (generation + inference + metrics) + %s visualized samples × visualizers "
-            "+ start-up, from mean costs on this machine; P50–P99 per component are in Appendix 1." % (
-                "{:,}".format(n), "{:,}".format(nv)), ""]
+            "+ start-up × %d workers, from mean costs on this machine; P50–P99 per component are in Appendix 1." % (
+                "{:,}".format(n), "{:,}".format(nv), w), ""]
 
 
 def _pct_share(x, total):
@@ -4923,7 +5015,7 @@ def _model_time_line(ctx):
     costs = pipeline_costs(cur)
     if not costs["inference"]:
         return None
-    total = expected_total(cur, costs, ctx["visualized"])
+    total = expected_total(cur, costs, ctx["visualized"], ctx.get("startup_workers") or DEFAULT_STARTUP_WORKERS)
     dev = ((ctx["floor"].get("device") or {}).get("label")) or "this machine"
     return ("**Model inference:** %s per sample on %s, %.0f s of the expected %.0f s. Lossless fixes don't change "
             "the model, so this time is not in the runtime gate; on the server the model runs in its own "
@@ -5155,6 +5247,9 @@ def build_parser():
                    help="JSON list of static-read findings: [{handler, code, message}]")
     p.add_argument("--visualized-samples", type=int, default=None,
                    help="how many samples get visualized (default: all)")
+    p.add_argument("--startup-workers", type=int, default=None,
+                   help="worker processes that each pay startup (import + preprocess) in the expected total "
+                        "(default: 4)")
     p.add_argument("--min-ratio", type=float, default=0.05,
                    help="below this cost ratio to inference a candidate is marked minor")
     p.add_argument("--top", type=int, default=15)
@@ -5195,6 +5290,9 @@ def build_parser():
     p.add_argument("--runtime-tolerance", type=float, default=None,
                    help="memory objective: allowed runtime increase (default from score's triage)")
     p.add_argument("--visualized-samples", type=int, default=None)
+    p.add_argument("--startup-workers", type=int, default=None,
+                   help="worker processes that each pay startup (import + preprocess) in the expected total "
+                        "(default: the count score used, else 4)")
     p.add_argument("--correctness-fix", default=None, metavar="REASON",
                    help="keep this change as a correctness fix whatever the verdict (no gain, changed "
                         "outputs): records the reason; output changes are listed in the report")

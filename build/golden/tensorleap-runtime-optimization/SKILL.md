@@ -194,6 +194,12 @@ Memory options: `profile --memory-samples N` (samples per state in the memory pa
    branch, use `optimized-<short commit sha>`). (`tl_perf` gives its
    output directory its own `.gitignore`: only the report, the log and `static.json` are
    ever committed.)
+   `leap push` does **not** read that `.gitignore`: when `leap.yaml` has no `include:` list,
+   or one that reaches `tensorleap/runtime-optimization/` (e.g. `tensorleap/**`), the
+   validation push in Phase 6 uploads the run files (hundreds of MB) and stops at a large-file
+   prompt. `preflight` warns about this (`push-uploads-artifacts`). Before the first profile,
+   add `- tensorleap/runtime-optimization/**` under `exclude:` in `leap.yaml` (create the list
+   if it is missing) and commit it on its own, as a packaging change that ships nothing.
 3. **`tl_perf preflight`.** Act on the exit code (table above). Note in the log: device,
    code-loader version and features (`grouped_preprocess` needs ≥ 1.0.196), state sizes.
 4. **Server check (for Phase 6, non-blocking):** `scripts/perf_preflight.sh`.
@@ -331,6 +337,11 @@ equivalence check only covers branches the sampled data executes.
    the evaluation visualizes, pass `--visualized-samples <n>` (the number of samples the
    user's evaluation visualizes) to `score`, `compare` and `report` alike, keep it fixed
    for the whole loop, and state the value you assumed in the report.
+   **Startup workers.** Every worker process Tensorleap starts runs import + preprocess
+   again, so the expected total charges startup once per worker: 4 by default (a floor; the
+   engine scales the generic pods with the load). When the user knows how many workers their
+   server runs, pass `--startup-workers <n>` to `score` and `compare` (`compare` and `report`
+   otherwise reuse the count `score` recorded) and state it in the report.
 3. Read, in this order:
    a. **worker failures / "not profiled"** lines → a component that crashes or can't be
       wired is fixed first (it breaks on the platform too);
@@ -386,10 +397,11 @@ kept at a runtime cost, a runtime fix rejected because it grew memory — for th
 1. PICK     the highest-priority candidate that is worth it — catalogued or not: ratio to
             inference >= 1, or >= 10% of the integration-code time (`share_of_code` in
             score.json). Skip ones marked (minor).
-            Startup (import + preprocess, paid by every worker) counts once in the
-            expected total — `score` and `compare` both include it — so a preprocess fix
-            is judged like any other; it earns exit 0 when startup is a real share. An
-            unused import is its own start-up candidate (`startup:import:<package>`).
+            Startup (import + preprocess) is paid by every worker, so the expected total
+            counts it once per worker (`--startup-workers`, default 4) — `score` and
+            `compare` both include it — and a preprocess fix is judged like any other: on
+            a large dataset, a startup cut of tens of seconds earns exit 0. An unused
+            import is its own start-up candidate (`startup:import:<package>`).
 2. EXPLAIN  why it is slow, from its evidence + the code (profile diagnostics list hot
             functions and repeated calls; if no catalog class fits, profile that component
             with cProfile and read the hot path). No explanation -> no change.
