@@ -230,6 +230,12 @@ presents an insight's `n_samples` as its failing count.
   if the chosen one is false, warn that the export may find nothing. Tools
   accept the project or version name, and `latest` for the newest evaluated
   version.
+- Before exporting, call `tl_list_jobs` with the version and status
+  `in-flight`. If its evaluation is still running, tell the user you are
+  waiting for it, and call `tl_wait_for_job` with `timeoutSeconds` 240 again
+  until it ends. Export only after it ends: insights and sample images keep
+  arriving until then, so an earlier export misses some and has to be redone,
+  and each export can cost the user an approval.
 
 ## Step 3: Export
 
