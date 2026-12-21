@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-integration-creation -->
-<!-- Tensorleap skill 'tensorleap-integration-creation' v0.13.1, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-integration-creation' v0.13.2, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
 # Writing a Tensorleap integration
 
 You are authoring `leap_integration.py` (the decorator-based style), not the
@@ -1379,7 +1379,9 @@ refused → wait a minute and rerun it. If they have no such email and more than
      this version right away, without asking. On any other server, tell the
      user, and offer the next step: a Tensorleap analysis report of this
      version (the `tensorleap-analysis` skill). Start it only if they say
-     yes.
+     yes. Once it runs, its closing message ends your turn, worded as that
+     skill says (the report-ready line, the link, the ask to press
+     **Acknowledge**); don't end with your own integration summary.
      **Compare with the previous version** — before the analysis is started or
      offered. When the `Compare link` line (Preflight gate) said ENABLED and
      `tl_compare_link` is listed, call it with the project and this version

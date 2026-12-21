@@ -11,7 +11,7 @@ description: >
   report to the project's Reports tab, with evidence, the samples behind
   each finding, and concrete action items for an ML engineer.
 group: tensorleap
-version: 0.6.8
+version: 0.6.9
 globs: ["leap.yaml"]
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -915,4 +915,6 @@ where `report.md` is (and, when the report did not open, where to find it in
 Tensorleap), the ask to acknowledge the findings the user agrees with, and
 how to save a copy to pass on; plus one code block with the `tunnel:`
 command when the script printed it. No bullet lists, other findings or extra
-sections. The round of questions follows it.**
+sections. The round of questions follows it. The same closing follows every
+publish: a re-publish the user asked for, and an analysis another skill
+started in its own turn.**
