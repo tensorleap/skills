@@ -133,7 +133,15 @@ def test():
         assert code == 0, line
         queued = open(log).read().splitlines()
         assert queued[:4] == ["queue", "--thread", "thread-1", "--message"], queued
-        assert "status=FINISHED" in queued[4] and "watch_run.py --resume --once" in queued[4], queued
+        assert "RESULT status=FINISHED push=p eval=e" in queued[4], queued
+        assert "already acted" in queued[4] and "--once" not in queued[4], queued
+        os.remove(log)
+
+        failed = {"p": push(chained), "e": evaluate("FAILED")}
+        code, line = watch(failed, "p", env_extra=codex_env)
+        assert code == 1, line
+        queued = open(log).read().splitlines()
+        assert "RESULT status=FAILED" in queued[4] and "watch_run.py --resume --once" in queued[4], queued
         assert "outside the sandbox" in queued[4], queued
         os.remove(log)
 

@@ -1362,13 +1362,16 @@ refused → wait a minute and rerun it. If they have no such email and more than
    - **Codex only** (other assistants skip this). Codex does not wake you when a
      background command exits, so the watcher wakes you itself: when it exits it
      runs `codex queue` (it finds the thread through `CODEX_THREAD_ID`), and a new
-     turn starts asking you to run `--resume --once`. That only works outside
+     turn starts with its RESULT line. That only works outside
      the sandbox (inside it `~/.codex` is read-only and `codex queue` fails), so
      start the watcher **escalated, outside the sandbox**, as a plain
      long-running command (a background terminal), never with `nohup … &`
-     (Codex kills it). Then tell the user and end your turn as above; when the
-     queued message arrives, run `--resume --once` outside the sandbox too (it
-     calls `leap`, which needs the Tensorleap server). The watcher tries
+     (Codex kills it). Then tell the user and end your turn as above. When the
+     queued message arrives and you already acted on that evaluation in an
+     earlier turn, say so in one line and run nothing. Otherwise act on its
+     RESULT line (step 7); only for a status other than `FINISHED` run
+     `--resume --once` outside the sandbox first for the details (it calls
+     `leap`, which needs the Tensorleap server). The watcher tries
      `codex queue` by itself and ignores a failure, so fall back yourself when
      it can't work: if `CODEX_THREAD_ID` is unset, `codex queue` doesn't exist
      (Codex older than 0.149), or the watcher can't run escalated, don't end
