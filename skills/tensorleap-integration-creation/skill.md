@@ -12,7 +12,7 @@ description: >
   custom Keras layers). Drives a progressive author -> run -> read -> fix loop
   and keeps the integration runnable at every step.
 group: tensorleap
-version: 0.13.1
+version: 0.13.2
 globs: ["leap_integration.py", "leap.yaml"]
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -306,7 +306,14 @@ the end; you lose the ability to tell which change caused which failure.
                    integration test yet. Add X next. This is the normal state
                    while you build the integration one interface at a time.
                 -> exit 0 "ready to push": every mandatory part ran in the
-                   integration test (the status table shows each row).
+                   integration test (the status table shows each row), and
+                   tl_check.py, which the script then runs with an empty home
+                   folder like the platform job, passed.
+                -> exit 4 "NOT ready to push": the parts all ran, but the data
+                   check failed: the dataset side is invalid, or it downloads
+                   its data into the home folder (a library cache such as
+                   ~/.keras), which the platform job starts without. Put the
+                   data in the data volume and read it from data_root.
                 -> any other exit: the run failed (a. or the table above).
 
 3. FIX     address only the earliest failure. Re-running surfaces the next one.

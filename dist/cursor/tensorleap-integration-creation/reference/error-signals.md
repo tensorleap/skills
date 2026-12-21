@@ -15,6 +15,7 @@ run (or in `tl_check.py` output) to its row, apply the fix, then re-run.
 | `Parameter 'direction' defaults to Downward` | Custom metric omitted optimization direction. | Add `direction=` explicitly. |
 | `This integration is not ready to push: \`X\` is not used in the integration test yet. Add it next.` (exit 3) | Clean run, but mandatory part X was never exercised. Older code-loader: `Some mandatory components have not yet been added … Recommended next interface to add is: X` (exit 0). | Add X to the integration test. Do not push. |
 | `Ready to push: all mandatory parts are in the integration test.` (exit 0) | Every mandatory part ran. Older code-loader: `All mandatory parts have been successfully set …`. | Push, or continue with `Optional next: …`. |
+| `RESULT: NOT ready to push. The dataset side downloads its data into the home folder` (run_integration.sh, exit 4) | Every mandatory part ran, but `tl_check.py`, run with an empty home folder like the platform job, saw the dataset side download into it (often a library cache such as `~/.keras`). The job starts with an empty home, so it downloads again on every push. | Put the data in the data volume, read it from `data_root`, and re-run. Do not push. |
 | `Script crashed before completing all steps. crashed at function '…'` | Exception escaped early. | Fix the named function before trusting later rows. |
 | `Tensorleap_integration_test code flow failed, check raised exception.` | Mapping-mode rerun failed. | Remove plain Python from the test body. |
 

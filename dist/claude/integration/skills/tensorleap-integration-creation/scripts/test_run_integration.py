@@ -1,6 +1,7 @@
 """run_integration.sh's RESULT line must match code-loader's verdict: exit 0 is "ready to push",
 exit 3 is "not ready to push" with the next part to add, anything else is a failed run. Older
-code-loader versions print the "not ready" table line but exit 0; that is still "not ready"."""
+code-loader versions print the "not ready" table line but exit 0; that is still "not ready".
+A "ready" run also runs tl_check.py; when that fails, the run is not ready (exit 4)."""
 import os
 import stat
 import subprocess
@@ -19,12 +20,21 @@ OLD_READY = ("Successful!\nAll mandatory parts have been successfully set. If no
              "tensorleap_custom_metric (optional)")
 
 
-def run(output, exit_code, entry="leap_integration.py", python_flag=False):
+READY = "RESULT: ready to push. Every mandatory part ran in the integration test, and the data check passed."
+CHECK_CLEAN = '{"isValid": true, "dataAccess": {"stoppedEarly": false, "writtenMB": 0, "written": []}}'
+CHECK_DOWNLOADING = ('{"available": true, "dataAccess": {"stoppedEarly": true, "writtenMB": 33.5, "written": '
+                     '[{"folder": "~/.keras/datasets/cifar-10-batches-py.tar.gz", "files": 1, "MB": 33.5}]}}\n'
+                     'STOPPED EARLY: the dataset side kept writing into the empty home/temp folder (33.5 MB so far).')
+CHECK_SMALL_ASSET = '{"isValid": true, "dataAccess": {"stoppedEarly": false, "writtenMB": 1.2, "written": []}}'
+
+
+def run(output, exit_code, entry="leap_integration.py", python_flag=False, check=CHECK_CLEAN, check_code=0):
     with tempfile.TemporaryDirectory() as repo:
         open(os.path.join(repo, entry), "w").close()
         fake_py = os.path.join(repo, "fake_python")
         with open(fake_py, "w") as f:
-            f.write("#!/usr/bin/env bash\ncat <<'EOF'\n%s\nEOF\nexit %d\n" % (output, exit_code))
+            f.write("#!/usr/bin/env bash\nif [[ \"$1\" == *tl_check.py ]]; then\ncat <<'EOF'\n%s\nEOF\nexit %d\nfi\n"
+                    "cat <<'EOF'\n%s\nEOF\nexit %d\n" % (check, check_code, output, exit_code))
         os.chmod(fake_py, os.stat(fake_py).st_mode | stat.S_IEXEC)
         env = dict(os.environ, TL_DISABLE_ANALYTICS="1")
         env.pop("TL_PY", None)
@@ -47,7 +57,7 @@ def test_exit_3_is_not_ready_and_names_the_next_part():
 def test_exit_0_with_verdict_is_ready():
     code, result, out = run(NEW_READY, 0)
     assert code == 0, out
-    assert result == "RESULT: ready to push. Every mandatory part ran in the integration test.", out
+    assert result == READY, out
 
 
 def test_crash_is_a_failed_run():
@@ -78,4 +88,17 @@ def test_clean_exit_without_a_verdict_is_not_called_ready():
 def test_python_flag_picks_the_interpreter_without_a_tl_py_prefix():
     code, result, out = run(NEW_READY, 0, python_flag=True)
     assert code == 0, out
-    assert result == "RESULT: ready to push. Every mandatory part ran in the integration test.", out
+    assert result == READY, out
+
+
+def test_ready_but_downloading_into_the_home_folder_is_not_ready():
+    code, result, out = run(NEW_READY, 0, check=CHECK_DOWNLOADING, check_code=3)
+    assert code == 4, out
+    assert result.startswith("RESULT: NOT ready to push. The dataset side downloads its data into the home folder"), out
+
+
+def test_ready_with_a_small_fetch_stays_ready_and_names_the_size():
+    code, result, out = run(NEW_READY, 0, check=CHECK_SMALL_ASSET)
+    assert code == 0, out
+    assert result == READY, out
+    assert "will fetch 1.2 MB on every push" in out, out
