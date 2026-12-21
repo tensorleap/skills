@@ -334,12 +334,26 @@ class PushUploadCheckTest(unittest.TestCase):
 
     def test_braces_in_a_flow_list_stay_one_item(self):
         with tempfile.TemporaryDirectory() as root:
-            self.write(root, "include: ['{leap_integration,utils}.py', \"a,b.py\", {src,lib}/**]\n")
+            self.write(root, "include: ['{leap_integration,utils}.py', \"a,b.py\", '{src,lib}/**']\n")
             self.assertEqual(tl_perf.read_leap_yaml_patterns(root)[0],
                              ["{leap_integration,utils}.py", "a,b.py", "{src,lib}/**"])
             self.assertTrue(tl_perf.push_would_upload(root, "utils.py"))
             self.assertTrue(tl_perf.push_would_upload(root, "lib/x.py"))
             self.assertFalse(tl_perf.push_would_upload(root, "tensorleap/runtime-optimization/a.npz"))
+
+    def test_flow_list_ends_at_its_own_bracket(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "include: [a.py, '**']  # keep [runs] out\n")
+            self.assertEqual(tl_perf.read_leap_yaml_patterns(root)[0], ["a.py", "**"])
+            self.assertTrue(tl_perf.push_would_upload(root, "tensorleap/runtime-optimization/a.npz"))
+
+    def test_flow_list_over_several_lines(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "include: [leap_integration.py,  # entry\n"
+                             "  # the package\n  'tensorleap/**']\nexclude:\n  - '**/*.pyc'\n")
+            self.assertEqual(tl_perf.read_leap_yaml_patterns(root),
+                             (["leap_integration.py", "tensorleap/**"], ["**/*.pyc"]))
+            self.assertTrue(tl_perf.push_would_upload(root, "tensorleap/runtime-optimization/a.npz"))
 
     def test_unclosed_brace_is_a_plain_character(self):
         with tempfile.TemporaryDirectory() as root:

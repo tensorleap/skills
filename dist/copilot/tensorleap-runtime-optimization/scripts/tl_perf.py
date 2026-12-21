@@ -333,36 +333,54 @@ def _yaml_scalar(text):
     return re.split(r"\s+#", text, maxsplit=1)[0].strip()
 
 
-def _flow_items(body):
-    """A flow list's items, split on commas outside quotes and `{...}` (`'{a,b}.py'` is one item)."""
-    items, start, quote, depth = [], 0, None, 0
-    for j, ch in enumerate(body):
+def _flow_items(text):
+    """The items of a flow list from the text after its `[` up to its closing `]`, split on
+    commas outside quotes and `{...}` (`'{a,b}.py'` is one item), skipping ` # comments`.
+    None while that `]` has not come yet (the list goes on over the next lines)."""
+    items, item, quote, depth, j = [], "", None, 0, 0
+    while j < len(text):
+        ch = text[j]
         if quote:
             if ch == quote:
                 quote = None
-        elif ch in "'\"" and not body[start:j].strip():
+        elif ch in "'\"" and not item.strip():
             quote = ch
+        elif ch == "#" and (j == 0 or text[j - 1].isspace()):
+            end = text.find("\n", j)
+            j = len(text) if end < 0 else end
+            continue
         elif ch == "{":
             depth += 1
         elif ch == "}" and depth:
             depth -= 1
         elif ch == "," and not depth:
-            items.append(body[start:j])
-            start = j + 1
-    items.append(body[start:])
-    return items
+            items.append(item)
+            item, j = "", j + 1
+            continue
+        elif ch == "]" and not depth:
+            return items + [item]
+        item += ch
+        j += 1
+    return None
 
 
 def read_leap_yaml_patterns(root):
     """(include, exclude) glob lists from leap.yaml: block lists (`- item`) and flow lists
-    (`key: [a, b]`), with comments (plain line scan; no YAML dependency)."""
+    (`key: [a, b]`, also over several lines), with comments (plain line scan; no YAML dependency)."""
     lists = {"include": [], "exclude": []}
     path = os.path.join(root, "leap.yaml")
     if not os.path.isfile(path):
         return None
-    current = None
+    current, flow = None, None
     with open(path, encoding="utf-8") as fh:
         for line in fh:
+            if flow is not None:
+                flow[1] += line
+                items = _flow_items(flow[1])
+                if items is not None:
+                    lists[flow[0]].extend(v for v in (_yaml_scalar(x) for x in items) if v)
+                    flow = None
+                continue
             stripped = line.strip()
             if not stripped or stripped.startswith("#"):
                 continue
@@ -371,8 +389,11 @@ def read_leap_yaml_patterns(root):
                 current = key.strip() if key.strip() in lists else None
                 rest = rest.strip()
                 if current and rest.startswith("["):
-                    body = rest[1:rest.rfind("]")] if "]" in rest else rest[1:]
-                    lists[current].extend(v for v in (_yaml_scalar(x) for x in _flow_items(body)) if v)
+                    items = _flow_items(rest[1:] + "\n")
+                    if items is None:
+                        flow = [current, rest[1:] + "\n"]
+                    else:
+                        lists[current].extend(v for v in (_yaml_scalar(x) for x in items) if v)
                     current = None
                 continue
             if current and stripped.startswith("-"):
