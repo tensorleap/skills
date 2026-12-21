@@ -4,6 +4,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -153,6 +154,29 @@ def test():
 
         code, line = watch(done, "p", env_extra=dict(codex_env, FAKE_CODEX_EXIT="1"))
         assert code == 0 and "status=FINISHED" in line, "a failing `codex queue` changes nothing"
+        os.remove(log)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = os.path.join(tmp, "leap")
+            with open(cli, "w") as f:
+                f.write(FAKE_CLI)
+            os.chmod(cli, os.stat(cli).st_mode | stat.S_IEXEC)
+            with open(os.path.join(tmp, "runs.json"), "w") as f:
+                json.dump({"p": push(chained), "e": evaluate("STARTED")}, f)
+            env = dict(os.environ, TL_CLI=cli, FAKE_RUNS=os.path.join(tmp, "runs.json"), **codex_env)
+            proc = subprocess.run([sys.executable, WATCH, "p", "--detach", "--interval", "1"], cwd=tmp, env=env,
+                                  capture_output=True, text=True, timeout=10)
+            assert proc.returncode == 0 and "watching in the background" in proc.stdout, proc.stdout
+            assert not os.path.exists(log), "a detached watcher keeps watching after the command returns"
+            with open(os.path.join(tmp, "runs.json"), "w") as f:
+                json.dump({"p": push(chained), "e": evaluate("FINISHED")}, f)
+            for _ in range(100):
+                if os.path.exists(log):
+                    break
+                time.sleep(0.1)
+            queued = open(log).read().splitlines()
+            assert "RESULT status=FINISHED push=p eval=e" in queued[4], queued
+            assert "RESULT status=FINISHED" in open(os.path.join(tmp, ".tensorleap", "watch.log")).read()
 
     print("ok")
 
