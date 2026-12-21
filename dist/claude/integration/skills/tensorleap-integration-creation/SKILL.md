@@ -1357,6 +1357,8 @@ refused → wait a minute and rerun it. If they have no such email and more than
    - **When you are woken** by the watcher exiting, act on its last line (step 7).
      If the shell ended without printing a `RESULT` line, the watcher is not
      watching: start it again with `--resume` the same way, then end your turn.
+     (Under Codex, `--detach` below ends at once with a `watching in the
+     background` line: that one is expected.)
    - **If the user messages you first** — or your assistant never wakes you when a
      background shell exits — run `<env-python> scripts/watch_run.py --resume --once`
      and act on its result; `RUNNING` means say so and end your turn again.
@@ -1371,9 +1373,13 @@ refused → wait a minute and rerun it. If they have no such email and more than
      runs `codex queue` (it finds the thread through `CODEX_THREAD_ID`), and a new
      turn starts with its RESULT line. That only works outside
      the sandbox (inside it `~/.codex` is read-only and `codex queue` fails), so
-     start the watcher **escalated, outside the sandbox**, as a plain
-     long-running command (a background terminal), never with `nohup … &`
-     (Codex kills it). Then tell the user and end your turn as above. When the
+     start the watcher **escalated, outside the sandbox**, with `--detach`
+     added (`watch_run.py --push-log push.log --detach`; also on a `--resume`
+     relaunch). Codex ends a background terminal when your turn ends, which
+     kills a watcher started there; with `--detach` the watcher moves to a
+     session of its own and keeps watching, and the command returns at once
+     with a `watching in the background` line. Never use your own
+     `nohup … &`. Then tell the user and end your turn as above. When the
      queued message arrives and you already acted on that evaluation in an
      earlier turn, say so in one line and run nothing. Otherwise act on its
      RESULT line (step 7); only for a status other than `FINISHED` run
@@ -1382,9 +1388,9 @@ refused → wait a minute and rerun it. If they have no such email and more than
      `codex queue` by itself and ignores a failure, so fall back yourself when
      it can't work: if `CODEX_THREAD_ID` is unset, `codex queue` doesn't exist
      (Codex older than 0.149), or the watcher can't run escalated, don't end
-     your turn: after telling the user, wait in the foreground, checking the
-     watcher process about once a minute until it exits, then act on its last
-     line (step 7). If Codex was not woken and the user asks, use the resume
+     your turn: start it without `--detach`, and after telling the user, wait
+     in the foreground, checking the watcher process about once a minute until
+     it exits, then act on its last line (step 7). If Codex was not woken and the user asks, use the resume
      path above.
    If the watcher shell dies (the harness may kill background jobs), the push and
    Evaluate are unaffected — relaunch it with `--resume`; **never re-push**

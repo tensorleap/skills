@@ -46,6 +46,7 @@ COUNTER_WINDOW = 30 * 60   # a step reporting current/total that has not moved
 QUIET_WINDOW = 2 * 60 * 60  # a step without a counter, or a run waiting to start
 MAX_CLI_FAILURES = 15
 STATE_FILE = os.path.join(".tensorleap", "runs.json")
+DETACHED_LOG = os.path.join(".tensorleap", "watch.log")
 CLI = os.environ.get("TL_CLI", "leap")
 WAKE_CODEX = False  # set in main(): a long-running watcher wakes Codex when it exits
 
@@ -180,6 +181,23 @@ def wake_codex(status, result):
         pass
 
 
+def detach():
+    os.makedirs(os.path.dirname(DETACHED_LOG), exist_ok=True)
+    log = os.open(DETACHED_LOG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    pid = os.fork()
+    if pid:
+        print(f"watch_run: watching in the background (pid {pid}), output in {os.path.abspath(DETACHED_LOG)}; "
+              f"it queues a message into this Codex thread when it stops", flush=True)
+        os._exit(0)
+    os.setsid()
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, 0)
+    os.dup2(log, 1)
+    os.dup2(log, 2)
+    os.close(null)
+    os.close(log)
+
+
 def finish(status, push_id, eval_id, **fields):
     parts = [f"status={status}", f"push={push_id or '-'}", f"eval={eval_id or '-'}"]
     parts += [f"{k}={v}" for k, v in fields.items() if v is not None]
@@ -256,6 +274,8 @@ def main():
     parser.add_argument("--keep-waiting", action="store_true",
                         help="with --resume: the user chose to wait out a reported stall; measure from now")
     parser.add_argument("--interval", type=int, default=120, help="seconds between checks (default 120)")
+    parser.add_argument("--detach", action="store_true",
+                        help=f"keep watching in a session of its own and return at once (Codex); output in {DETACHED_LOG}")
     args = parser.parse_args()
     global WAKE_CODEX
     WAKE_CODEX = not args.once
@@ -279,6 +299,8 @@ def main():
         parser.error("give a run id, --push-log, or --resume (with saved ids)")
     if push_id and not eval_id:
         save_state(push_id, None)
+    if args.detach:
+        detach()
     watch(push_id, eval_id, args.once, args.interval, waiting_since)
 
 
