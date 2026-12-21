@@ -48,7 +48,9 @@ No training happens here. That shapes the whole integration:
 - `@tensorleap_load_model` is **mandatory** in every integration.
 - The model returns raw predictions (e.g. logits). Softmax, decoding,
   thresholding, and other postprocessing belong in visualizers/metrics — never
-  baked into the model or the integration test.
+  baked into the model or the integration test. If the customer's model already
+  ends in a softmax, keep it, and apply no softmax again in the loss, metrics or
+  visualizers.
 - **How files reach the platform — anything else is invisible at runtime.** A
   file the integration reads at runtime is available only if it is (a) listed in
   `leap.yaml`'s `include` (bundled with the code), or (b) placed in the Tensorleap
@@ -306,7 +308,8 @@ the end; you lose the ability to tell which change caused which failure.
 
 GATE       Do NOT author the next interface until the current stage's row is
            exercised and no mandatory errors remain. One interface at a time.
-           Do NOT push until the RESULT line says "ready to push" (exit 0).
+           Do NOT push until the RESULT line says "ready to push" (exit 0)
+           AND the **Real-sample check** below passes.
 ```
 
 > The bundled scripts (`scripts/run_integration.sh`, `scripts/tl_check.py`) live
@@ -1147,8 +1150,9 @@ Use the validator as a staged signal, not a binary oracle.
 - **Real:** several training AND validation samples pass through
   `integration_test(...)`, no default-use warnings remain, the structured parse is
   clean, **a custom loss is registered** (required to push — the platform build
-  fails without one), **and the `kpi` metric is called in the test** whenever
-  there is a KPI to add (always for a classification model; see **KPIs**).
+  fails without one), **the `kpi` metric is called in the test** whenever
+  there is a KPI to add (always for a classification model; see **KPIs**), **and
+  the Real-sample check passes**.
 
 For the Core/Real decision, account for **both** signals — they cover different
 scopes (see above):
@@ -1168,9 +1172,51 @@ the exit table there (a `❌` is real even when `isValid` is `True`). "Clean" =
 you have read `dataAccess` (what the check fetched into an empty home folder,
 which the job will fetch again on every push).
 
+## Real-sample check (before every push)
+
+"Ready to push" means every mandatory part ran. It does not show that the model
+sees the data the way it was trained: a wrong channel order, a different
+normalization, labels in another order, or a softmax applied twice all pass it,
+and the platform then reports a good model as untrained. So before every push,
+measure the model on real validation samples through the integration's own
+functions and the exact model file you will push. Run it from the repo root
+with the project's Python, the code on stdin (`poetry run python - <<'EOF'`), so
+`import leap_integration` finds the file:
+
+```python
+import numpy as np
+import leap_integration as li
+val = next(s for s in li.preprocess() if s.state.name == "validation")
+model = li.load_model()
+name = model.get_inputs()[0].name                  # feed every input if there are several
+ids = val.sample_ids[:200]
+out = np.concatenate([model.run(None, {name: li.image_input(i, val)[None]})[0] for i in ids])   # your input encoder
+gt = np.stack([li.class_gt(i, val) for i in ids]).reshape(len(ids), -1)                          # your GT encoder
+gt = gt.argmax(-1) if gt.shape[1] > 1 else gt[:, 0]
+print("accuracy", (out.argmax(-1) == gt).mean(), "random guessing", 1 / out.shape[-1])
+print("outputs are probabilities:", bool((out >= 0).all() and np.allclose(out.sum(-1), 1, atol=1e-3)))
+```
+
+For a model that is not a classifier, run the `kpi` metric (or the loss) on the
+same samples and compare it with a trivial prediction (all zeros, or the mean).
+
+- **Passes** when the result is clearly better than random guessing (for a
+  classifier, at least twice `1 / number of classes`) and near what the repo,
+  the model card or the user says the model reaches. Write the number in
+  `integration-report.md`.
+- **Outputs are probabilities** (all non-negative, each row sums to 1): the
+  model already applies softmax, so the loss, metrics and visualizers must not
+  apply it again.
+- **Fails** → do not push. Save one encoded input as an image and look at it:
+  scrambled stripes or wrong colors mean the wrong channel order or layout.
+  Then compare the normalization and the label order with the repo's own
+  training or inference code. Fix, then rerun the run loop and this check. If
+  nothing is wrong and the result stays low, tell the user the number and ask
+  before pushing.
+
 ## Deploy: push the finished integration
 
-Once the structured parse is clean, ship it to the platform **from the repo root**
+Once the structured parse is clean and the Real-sample check passes, ship it to the platform **from the repo root**
 (where `leap.yaml` / `leap_integration.py` live).
 **Push by default — don't ask.** As soon as the integration validates, proceed
 through the steps below automatically (switch `data_root` to the remote volume,
@@ -1178,7 +1224,8 @@ ensure a project, upload the model, run `leap push … --eval`). Only **hold and
 the code unpushed** if the user **explicitly asked** not to push yet (or to review
 first). If a project name is genuinely required and can't be inferred, create a
 sensible one or ask for just that — don't turn the whole push into a yes/no question.
-The only other question allowed before a push is step 4's additional-set check.
+The only other questions allowed before a push are step 4's additional-set check
+and a Real-sample check that stays low.
 
 **License not activated.** If a step below (`leap projects`, `leap secrets`,
 `leap push`) fails with "You have yet to activate your Tensorleap license…", the
