@@ -159,15 +159,20 @@ def failure_details(info, run_id):
         pass
 
 
-def wake_codex(status):
+def wake_codex(status, result):
     """Queue a message into the Codex thread this watcher was started from. Best effort:
     `codex queue` is experimental and fails inside Codex's sandbox (~/.codex is read-only)."""
     thread, codex = os.environ.get("CODEX_THREAD_ID"), shutil.which("codex")
     if not (thread and codex):
         return
-    message = (f"The Tensorleap evaluation watcher has stopped (status={status}). Run "
-               f"`{sys.executable} {os.path.abspath(__file__)} --resume --once` in {os.getcwd()} "
-               f"outside the sandbox (it needs the local Tensorleap server) and act on its RESULT line.")
+    message = (f"The Tensorleap evaluation watcher has stopped: {result}. If you already acted on "
+               f"this evaluation, say so in one line and end your turn without running anything. ")
+    if status == "FINISHED":
+        message += "Otherwise act on this RESULT line; there is nothing to run first."
+    else:
+        message += (f"Otherwise run `{sys.executable} {os.path.abspath(__file__)} --resume --once` in "
+                    f"{os.getcwd()} outside the sandbox (it needs the local Tensorleap server) for the "
+                    f"details and act on its RESULT line.")
     try:
         subprocess.run([codex, "queue", "--thread", thread, "--message", message],
                        capture_output=True, timeout=60)
@@ -178,9 +183,10 @@ def wake_codex(status):
 def finish(status, push_id, eval_id, **fields):
     parts = [f"status={status}", f"push={push_id or '-'}", f"eval={eval_id or '-'}"]
     parts += [f"{k}={v}" for k, v in fields.items() if v is not None]
-    print("RESULT " + " ".join(parts), flush=True)
+    result = "RESULT " + " ".join(parts)
+    print(result, flush=True)
     if WAKE_CODEX:
-        wake_codex(status)
+        wake_codex(status, result)
     sys.exit(CODES[status])
 
 
