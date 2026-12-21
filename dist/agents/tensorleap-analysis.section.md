@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-analysis -->
-<!-- Tensorleap skill 'tensorleap-analysis' v0.6.7, generated from skills/tensorleap-analysis/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-analysis' v0.6.8, generated from skills/tensorleap-analysis/skill.md; do not edit here. -->
 # Analyzing Tensorleap results
 
 You produce a report the team reads in the project's Reports tab (plus a
@@ -394,6 +394,19 @@ numbers and the top confusions, and the KPI tiles show the headline metric
 per split. When no Failure Mode survives the contrast check, this breakdown
 is the answer to "where is my model failing": say so in the executive
 summary instead of calling the model solved.
+
+**Close to random guessing: suspect the integration first.** When the
+headline accuracy is close to random guessing on every split (below twice
+`1 / number of classes`), or far below what the repo or the model card says
+the model reaches, the likeliest cause is the integration, not the model:
+images read in the wrong channel order or layout, a different normalization,
+labels in another order, or a softmax applied twice. Look for these in the
+integration code (preprocess, input encoders, loss) and in a few samples'
+input images. The executive summary names the integration as the first
+suspect, with what you found, and the first action is to check it on real
+samples (the integration skill's Real-sample check) and push again. Say the
+weights may be untrained only after the integration checks out, never as
+the only cause.
 
 Work through **`.tensorleap/reference/action-playbook.md`**, it maps every
 insight type to the checks to run and the action items they produce,
