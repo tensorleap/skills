@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-analysis -->
-<!-- Tensorleap skill 'tensorleap-analysis' v0.6.8, generated from skills/tensorleap-analysis/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-analysis' v0.6.9, generated from skills/tensorleap-analysis/skill.md; do not edit here. -->
 # Analyzing Tensorleap results
 
 You produce a report the team reads in the project's Reports tab (plus a
@@ -896,5 +896,7 @@ where `report.md` is (and, when the report did not open, where to find it in
 Tensorleap), the ask to acknowledge the findings the user agrees with, and
 how to save a copy to pass on; plus one code block with the `tunnel:`
 command when the script printed it. No bullet lists, other findings or extra
-sections. The round of questions follows it.**
+sections. The round of questions follows it. The same closing follows every
+publish: a re-publish the user asked for, and an analysis another skill
+started in its own turn.**
 <!-- END TENSORLEAP SKILL: tensorleap-analysis -->

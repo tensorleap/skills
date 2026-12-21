@@ -12,7 +12,7 @@ description: >
   custom Keras layers). Drives a progressive author -> run -> read -> fix loop
   and keeps the integration runnable at every step.
 group: tensorleap
-version: 0.13.1
+version: 0.13.2
 globs: ["leap_integration.py", "leap.yaml"]
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -1399,7 +1399,9 @@ refused → wait a minute and rerun it. If they have no such email and more than
      this version right away, without asking. On any other server, tell the
      user, and offer the next step: a Tensorleap analysis report of this
      version (the `tensorleap-analysis` skill). Start it only if they say
-     yes.
+     yes. Once it runs, its closing message ends your turn, worded as that
+     skill says (the report-ready line, the link, the ask to press
+     **Acknowledge**); don't end with your own integration summary.
      **Compare with the previous version** — before the analysis is started or
      offered. When the `Compare link` line (Preflight gate) said ENABLED and
      `tl_compare_link` is listed, call it with the project and this version
