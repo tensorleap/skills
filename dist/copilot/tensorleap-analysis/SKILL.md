@@ -101,10 +101,13 @@ keeps this chat:
 - Claude Code: `/exit`, then `claude --continue`.
 - Codex: `/quit`, then `codex resume --last`.
 - Cursor CLI: exit, then `cursor-agent resume`.
-- VS Code (Copilot), give all four steps in this order:
+- VS Code (Copilot), give all four steps in this order. Don't decide from a
+  `mcp.json` that the server is not set up: on VS Code 1.142 and later
+  `leap mcp config` puts it in `~/.copilot/mcp-config.json`.
   1. Quit VS Code completely (Reload Window is not enough), reopen it and
-     open this chat.
-  2. Ask again. The line in step 3 shows only after you ask.
+     start a new chat. A reopened chat never shows the line in step 3.
+  2. In the new chat, ask again: give the user the request to paste, word for
+     word. The line in step 3 shows only after you ask.
   3. When the chat shows "The MCP server tensorleap ... Start it now?", click it
      right away and choose Trust.
   4. If I still say the tools are missing, ask once more without quitting.
