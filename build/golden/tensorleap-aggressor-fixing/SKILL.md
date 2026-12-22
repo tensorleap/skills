@@ -58,7 +58,7 @@ platform. Internal terms never reach the user.
 | Noise / yardstick | "How much the score moves when the same model is simply retrained. A real gain has to be clearly bigger than that." |
 | Fetch similar | Never said. Describe it: "more samples like these". |
 | Paired bootstrap / confidence | Say how sure we are in plain words that fit the case. |
-| Comparison group | "The versions Tensorleap compares in turn, each with the one before it." Say "group of versions", never "group" alone, which here means samples. |
+| Comparison group | "The versions Tensorleap compares in turn, each with the one before it." Say "group of versions", never "group" alone, which here means samples. The one exception: in a line of the tool that you pass on, only the first "group" becomes "group of versions"; the later ones stay as the tool wrote them. |
 
 ## 0. Preflight
 

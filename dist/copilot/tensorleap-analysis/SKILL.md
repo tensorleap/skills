@@ -850,8 +850,10 @@ the closing message, and the last question of the round after it. Its
 `changeGroup`, `offerNewGroup.ask` and `nextStep` are for you: the user is
 never told a tool call. Say "group of versions" (the versions Tensorleap
 compares in turn, each with the one before it), never "group" alone, which
-here means samples, also when you pass on a line of the tool that says
-"group". The tool not listed: skip the call and say nothing about it.
+here means samples. The one exception: in a line of the tool that you pass
+on, only the first "group" becomes "group of versions"; the later ones stay
+as the tool wrote them. The tool not listed: skip the call and say nothing
+about it.
 
 **Your closing message hands the report over and stops.** The user may have
 waited an hour for it, and this message is the only place they learn the
@@ -941,10 +943,10 @@ recommendation first:
   `group: "continue"` or `group: "new"`. After `continue`: one sentence
   that the version stays in its group of versions (from the answer's own
   confirmation, when it has one). After `new`: the answer's `groupLine`
-  (with "group of versions" where it says "group"), the link in
-  `start.leftReport` when there is one, and "Reload the report to see it; a
-  copy exported earlier keeps what it had." No answer from the user: no
-  call with `group`.
+  (its first "group" as "group of versions", the later ones as written),
+  the link in `start.leftReport` when there is one, and "Reload the report
+  to see it; a copy exported earlier keeps what it had." No answer from the
+  user: no call with `group`.
 
 Then answer follow-up questions from the analysis you already did, the
 conversational depth is for when the user asks, never volunteered up front.
