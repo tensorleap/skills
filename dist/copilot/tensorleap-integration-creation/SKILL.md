@@ -453,9 +453,9 @@ local and a remote server alike; an unknown level = DISABLED. When DISABLED,
 add no `GlobalKpiElement` key. Preflight checks only the server; the local env
 must separately have `code-loader` **≥ 1.0.223** — pin it in the project env.
 
-**Compare link gate.** The comparison link after an evaluation (Deploy, step 7)
-needs a server at skills level **≥ 5**. Preflight prints a `Compare link` line
-the same way; an unknown level = DISABLED.
+**Version comparison gate.** The comparison after an evaluation (Deploy, step 7)
+needs a server at skills level **≥ 6**. Preflight prints a `Version comparison`
+line the same way; an unknown level = DISABLED.
 
 ## Data delivery (how the dataset reaches the code)
 
@@ -1402,15 +1402,23 @@ refused → wait a minute and rerun it. If they have no such email and more than
      skill says (the report-ready line, the link, the ask to press
      **Acknowledge**); don't end with your own integration summary.
      **Compare with the previous version** — before the analysis is started or
-     offered. When the `Compare link` line (Preflight gate) said ENABLED and
-     `tl_compare_link` is listed, call it with the project and this version
-     (no `referenceVersionId`: it picks the same person's previous evaluated
-     version). With a link: one sentence naming the two versions, the link,
-     and one line that **Download HTML** in the view is how to send it on;
-     add no failure-mode verdicts of your own. A refusal (e.g. no earlier
-     evaluated version): its reason in one sentence. Gate DISABLED or the tool
-     not listed: one line, "Ask me to compare it with the previous version.",
-     with no reload step and no error.
+     offered. When the `Version comparison` line (Preflight gate) said ENABLED
+     and `tl_compare_versions` is listed, call it with the project and this
+     version and nothing else (no `note`): the server compares it with the
+     same person's previous version and records the step. Name the two
+     versions and repeat the counts the tool returns and its line about the
+     group, in its words; add no failure-mode verdicts of your own. Give the
+     report link when the answer has one; otherwise its `nextStep` is the
+     analysis report, where the progress shows, and this step already starts
+     or offers it: don't offer it twice. `offerNewGroup` in the answer: ask
+     once, giving its reason, whether to keep adding to this group of
+     versions or start a new one at this version, then call again with
+     `group: continue` or `group: new` (on a Free Tier server skip the
+     question and go on to the analysis; the tool offers it again next
+     time). An answer of `computing`: call again, as it says. No comparison
+     in the answer (a refusal, a first version): its reason in one sentence.
+     Gate DISABLED or the tool not listed: one line, "Ask me to compare it
+     with the previous version.", with no reload step and no error.
    - **`FAILED`** (`stage=push` or `stage=evaluate`; `run_status` is `FAILED`,
      `STOPPED` or `TERMINATED`) → the watcher printed the run's `errorReport`,
      `hints` and the last log lines. Read the earliest real error (pull more with
