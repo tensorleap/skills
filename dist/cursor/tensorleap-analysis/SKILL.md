@@ -16,8 +16,9 @@ form an opinion.
 Data comes from the Tensorleap MCP server (`leap mcp`, part of the leap
 CLI), through its tools: `tl_status`, `tl_list_projects`, `tl_list_versions`,
 `tl_get_insights`, `tl_export_analysis`, `tl_get_integration_code`,
-`tl_view_samples`, `tl_list_samples`, `tl_query`, `tl_list_jobs`, and
-`tl_publish_report` for the finished report. Read its
+`tl_view_samples`, `tl_list_samples`, `tl_query`, `tl_list_jobs`,
+`tl_publish_report` for the finished report, and `tl_compare_versions` once
+it is published (Step 6). Read its
 `tensorleap://glossary` resource once. The report plumbing is one script
 (python3, stdlib only):
 
@@ -86,10 +87,11 @@ update, ask before running the printed command. When it says the Tensorleap
 plugins moved (Claude Code), the user should run `/reload-plugins` and ask
 again; continue with the installed version meanwhile.
 
-Then run `bash scripts/compat_check.sh 3`. A `WARNING:` line means
+Then run `bash scripts/compat_check.sh 6`. A `WARNING:` line means
 this skill needs a newer Tensorleap server than the user has: tell the user
 what it says, then continue. On such a server the analysis and `report.md`
-still work, but the slice runs (Step 3) may fail, and below level 2 the
+still work, but the closing message says nothing about progress (Step 6),
+below level 3 the slice runs (Step 3) may fail, and below level 2 the
 report cannot be published (Step 6).
 
 Then call `tl_status`. When it is the only Tensorleap tool listed, this call
@@ -835,12 +837,29 @@ Linux with a display) it opens the report in the user's browser and prints
 opens nothing and prints `not opened:`, `report: <link>` and, when the
 report's server is on this machine, a `tunnel:` command for its port.
 
+**Then ask the server for the version's progress**, the last thing before
+the closing message, after every publish (a re-publish too; no publish, no
+call). When `tl_compare_versions` is listed, call it with the `projectId`
+and `versionId` of the export's `manifest.json` and `timeoutSeconds: 20`,
+and nothing else. Never reuse an answer from earlier in the session: the
+analysis adds failure modes, so the comparison is computed again at the
+publish. Don't follow the answer's `nextStep`, in any state, and make no
+call it suggests: it asks for counts and names, and your closing message is
+a hand-over. The answer changes two things only: the Progress sentence of
+the closing message, and the last question of the round after it. Its
+`changeGroup`, `offerNewGroup.ask` and `nextStep` are for you: the user is
+never told a tool call. Say "group of versions" (the versions Tensorleap
+compares in turn, each with the one before it), never "group" alone, which
+here means samples, also when you pass on a line of the tool that says
+"group". The tool not listed: skip the call and say nothing about it.
+
 **Your closing message hands the report over and stops.** The user may have
 waited an hour for it, and this message is the only place they learn the
 report exists, so it must stand out. It starts with two lines of their own:
 **Your Tensorleap report is ready** in bold, then the `link`
-tl_publish_report returned. Then at most five short sentences, plus one
-code block only when you give the `tunnel:` command; no bullet lists:
+tl_publish_report returned. Then at most five short sentences, plus the
+Progress sentence, plus one code block only when you give the `tunnel:`
+command; no bullet lists:
 1. Why to open it: the report's top finding in one sentence, the
    `bottomLine` of the finding the executive summary leads with, its
    numbers exactly as the report has them. Never a claim the report doesn't
@@ -859,6 +878,19 @@ code block only when you give the `tunnel:` command; no bullet lists:
    came through a local forward such as AWS SSM, so the script can't know
    the machine's address), tell the user to replace it with the address
    they use to reach this machine.
+   **The Progress sentence** comes here, one sentence of its own, by the
+   `state` of the `tl_compare_versions` answer. `ready`: "At the end of the
+   report, **Progress** shows what changed since <the reference version's
+   name>." (no name in the answer: "the previous version"). `computing`:
+   "**Progress**, at the end of the report, fills in when the comparison is
+   ready." (no waiting, no second call, no question). When the round below
+   will ask about a new group of versions (`offerNewGroup` in the answer,
+   not asked yet for this version in this session), the same sentence ends
+   ", and one question about it follows." No counts, no failure mode by
+   name, nothing else about the group of versions. Any other answer
+   (`first`, `failed`, `none`, `superseded`, a refusal), or no call: no
+   sentence, and nothing said about it; a refusal that names AI access is
+   quoted, as **AI access** (Step 1) says.
 3. The ask, verbatim: "Review the findings and press **Acknowledge** on each
    one you want to work on; it is saved in Tensorleap." On a Free Tier
    server: "Review the findings and press **Acknowledge** on each one you
@@ -872,7 +904,8 @@ old), that the findings and their action items are in `<path>/report.md`,
 and that you will publish `<path>/report.json` once they say the server is
 upgraded.
 
-Beyond that one sentence: no other findings, no summaries, no severity
+Beyond that one sentence and the Progress sentence: no other findings, no
+summaries, no severity
 counts, no recommended first action, no observations. Everything else lives
 IN the report, where the user reads and acknowledges it; the session message
 gives one reason to open it and hands it over. Anything discovered
@@ -894,15 +927,35 @@ recommendation first:
   findings you want to work on, or tell me which (\"fix #3 and #5\"), and I
   will plan the fix." The fixing skill (`tensorleap-aggressor-fixing`) takes
   it from there.
+- **A new group of versions**, last, only when the `tl_compare_versions`
+  answer has `offerNewGroup`, and once for a version in a session (a Free
+  Tier server and an analysis another skill started included). Give
+  `offerNewGroup.reason` and what each choice does. Keep adding: this
+  version stays in its group of versions. Start a new group of versions:
+  this version becomes the first of it and is compared with nothing, the
+  earlier history stays with the earlier versions and their reports, and
+  the choice can be undone by asking you. The recommended choice first, and
+  here it is the server's: `offerNewGroup.recommend` (`continue` is keep
+  adding, `new` is start a new one; no such field: keep adding). On the
+  answer, call `tl_compare_versions` again with the same ids and
+  `group: "continue"` or `group: "new"`. After `continue`: one sentence
+  that the version stays in its group of versions (from the answer's own
+  confirmation, when it has one). After `new`: the answer's `groupLine`
+  (with "group of versions" where it says "group"), the link in
+  `start.leftReport` when there is one, and "Reload the report to see it; a
+  copy exported earlier keeps what it had." No answer from the user: no
+  call with `group`.
 
 Then answer follow-up questions from the analysis you already did, the
 conversational depth is for when the user asks, never volunteered up front.
 
 **Last rule, binding: the closing message starts with the bold line Your
 Tensorleap report is ready and the published link, each on its own line,
-then at most five short sentences: the top finding as the report states it,
-where `report.md` is (and, when the report did not open, where to find it in
-Tensorleap), the ask to acknowledge the findings the user agrees with, and
+then at most five short sentences, plus the Progress sentence: the top
+finding as the report states it, where `report.md` is (and, when the report
+did not open, where to find it in Tensorleap), the Progress sentence when
+`tl_compare_versions` answered `ready` or `computing`, the ask to
+acknowledge the findings the user agrees with, and
 how to save a copy to pass on; plus one code block with the `tunnel:`
 command when the script printed it. No bullet lists, other findings or extra
 sections. The round of questions follows it. The same closing follows every
