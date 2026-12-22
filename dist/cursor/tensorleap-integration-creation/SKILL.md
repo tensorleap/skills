@@ -1405,18 +1405,39 @@ refused → wait a minute and rerun it. If they have no such email and more than
      offered. When the `Version comparison` line (Preflight gate) said ENABLED
      and `tl_compare_versions` is listed, call it with the project and this
      version and nothing else (no `note`): the server compares it with the
-     same person's previous version and records the step. Name the two
-     versions and repeat the counts the tool returns and its line about the
-     group, in its words; add no failure-mode verdicts of your own. Give the
-     report link when the answer has one; otherwise its `nextStep` is the
-     analysis report, where the progress shows, and this step already starts
-     or offers it: don't offer it twice. `offerNewGroup` in the answer: ask
-     once, giving its reason, whether to keep adding to this group of
-     versions or start a new one at this version, then call again with
-     `group: continue` or `group: new` (on a Free Tier server skip the
-     question and go on to the analysis; the tool offers it again next
-     time). An answer of `computing`: call again, as it says. No comparison
-     in the answer (a refusal, a first version): its reason in one sentence.
+     same person's previous version and records the step.
+     - **What to report.** What the answer's `nextStep` says to report: it
+       decides what is named, failure modes included. Use the answer's own
+       words (its `summary`, each failure mode's state as given) and no
+       category of your own. Whatever `nextStep` lists, name the two versions
+       and give the step's overall verdict beside the counts
+       (`group.step.verdict`, with the numbers of `group.step.overall`:
+       "loss 0.0310 to 0.0193: improved"). Say that the "no longer flagged"
+       counts cover the whole group of versions, each failure mode as last
+       measured, not this step alone.
+     - **The report.** A report link in the answer (`version.report`): give
+       it, and drop this step's offer of a new analysis report unless the
+       user asks for one. No link: `nextStep` is the analysis report, where
+       the progress shows, and this step already starts or offers it: don't
+       offer it twice.
+     - **`offerNewGroup` in the answer.** Ask once, giving its reason and
+       what each choice does. Keep adding: this version stays in the group
+       of versions. Start a new group: this version becomes the first of a
+       new group and is compared with nothing, the earlier history stays
+       with the earlier versions and their reports, and the choice can be
+       undone (they ask you; `group: continue` does it). Then call again with
+       `group: continue` or `group: new` (on a Free Tier server skip the
+       question and go on to the analysis; the tool offers it again next
+       time). The user is never told a tool call:
+       where the tool's line about the group (`groupLine`) says how to start
+       a new group by a call, say "ask me to start a new group" instead.
+     - **After `group: new`** the answer has state `first`: give its
+       `groupLine`, which names the group left, and the link to that group's
+       last report (`start.leftReport`) when there is one.
+     - An answer of `computing`: call again, as it says. Any other answer
+       without a comparison (a refusal, the first version of a project):
+       what it says, in one sentence.
+
      Gate DISABLED or the tool not listed: one line, "Ask me to compare it
      with the previous version.", with no reload step and no error.
    - **`FAILED`** (`stage=push` or `stage=evaluate`; `run_status` is `FAILED`,
