@@ -53,22 +53,45 @@ platform. Internal terms never reach the user.
 | Noise / yardstick | "How much the score moves when the same model is simply retrained. A real gain has to be clearly bigger than that." |
 | Fetch similar | Never said. Describe it: "more samples like these". |
 | Paired bootstrap / confidence | Say how sure we are in plain words that fit the case. |
+| Comparison group | "The versions Tensorleap compares in turn, each with the one before it." Say "group of versions", never "group" alone, which here means samples. |
 
 ## 0. Preflight
 
 1. Run `bash ~/.copilot/skills/tensorleap-aggressor-fixing/scripts/self_update.sh`. Exit 0: nothing to do. Exit 10:
    the skill's files were just refreshed; re-read this file and start over.
    Relay any `NOTE:` line to the user.
-2. Run `bash ~/.copilot/skills/tensorleap-aggressor-fixing/scripts/compat_check.sh 5`. A `WARNING:` line means
+2. Run `bash ~/.copilot/skills/tensorleap-aggressor-fixing/scripts/compat_check.sh 6`. A `WARNING:` line means
    this skill needs a newer Tensorleap server than the user has: tell the
-   user what it says, then continue. It also turns off the comparison links
-   (sections 8 and 9).
+   user what it says, then continue. It also turns off the recorded
+   comparison (sections 8 and 9).
 
-**Comparison link** (sections 8 and 9). With no `WARNING:` line and
-`tl_compare_link` listed, call it and give the link it returns, naming the two
-versions; add no failure-mode verdicts of your own. A refusal: its reason in
-one sentence. Otherwise one line instead, "Ask me to compare it with the
-previous version.", with no reload step and no error.
+**Recorded comparison** (sections 8 and 9). With no `WARNING:` line and
+`tl_compare_versions` listed, call it with the project and the version. The
+server compares the version with the one before it and records the step in
+the version's comparison group, which the analysis report shows as progress.
+
+- `note`: one or two sentences on what this round changed. `fixes`: one item
+  per target of the plan (section 7) that is a failure mode of the previous
+  version, by its id or number there, with what was done, at most 300
+  characters each. The team reads both in the report: write what was done,
+  in the plain wording above.
+- Name the two versions and repeat the counts the tool returns and its line
+  about the group, in its words; add no failure-mode verdicts of your own.
+  Give the report link when the answer has one. Otherwise its `nextStep` is
+  the analysis report, where the progress shows: the next round writes it
+  (section 8), and section 9 offers it for the final version.
+- `offerNewGroup` in the answer: ask once, as multiple choice, giving its
+  reason: keep adding to this group of versions, or start a new one at this
+  version. Your recommendation first; inside a fixing run that is usually to
+  keep the group, so every round stays in one progression. Call again with
+  the choice, `group: continue` or `group: new`. After `group: new`, say what
+  the tool says about the new group.
+- An answer of `computing`: call again, as it says.
+- No comparison in the answer (a refusal, a first version): its reason in one
+  sentence.
+
+Otherwise one line instead, "Ask me to compare it with the previous
+version.", with no reload step and no error.
 
 ## 1. Read
 
@@ -274,10 +297,12 @@ applies.
    different fix, or a Tensorleap evaluation of this model. Give the check's
    numbers with it.
 4. **After a Tensorleap evaluation:** push the model as a new version of the
-   same project, evaluate it with the user's settings, give the comparison
-   link for the new version against the one before it (`tl_compare_link`
-   with no `referenceVersionId`, section 0), then repeat the insight runs on
-   the same slices (`runs` in `fixing.json`). Match the new
+   same project, evaluate it with the user's settings, then repeat the
+   insight runs on the same slices (`runs` in `fixing.json`). Only after
+   those runs, record the comparison of the new version with the one before
+   it (`tl_compare_versions`, section 0), with `note` and `fixes` taken from
+   the plan table (section 7). Recorded earlier, a failure mode that a run on
+   a slice found would read as no longer flagged. Match the new
    insights to the earlier
    targets by members, not by number. When a group returns with most of its
    members after a fix aimed at it, consider why before choosing again. Look
@@ -308,9 +333,13 @@ was checked, why we stop or switch, and what would change the answer.
 Against the user's model: global KPI, each target insight, the guard, the
 confidence of each number, what was not done, and the next step. For a solved
 insight that carries `automatic_tests`, offer the platform's regression test.
-Give the comparison link for the final version against the user's model
-(`referenceVersionId` = the version you started from), section 0, so the
-user can send the whole effort on with **Download HTML** in the view.
+Then report the final version's group of versions, as `tl_compare_versions`
+gave it for that version in section 8: it covers every round. If that
+answer is no longer at hand, call the tool again with the project and the
+version only. Offer the analysis report of the final version (the
+`tensorleap-analysis` skill), where the progress shows and which the user
+can send on; when the answer links a report of this evaluation, give that
+link instead. Without the tool, section 0's one line.
 
 Every decision is made on validation. At the end only, and only if the
 user agrees, report the test KPI once as a final check; nothing is
