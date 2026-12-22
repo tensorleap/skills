@@ -6,7 +6,7 @@ description: >
   failure mode, improve a failing insight, or decide what to do after a
   Tensorleap analysis.
 group: tensorleap
-version: 0.4.0
+version: 0.4.1
 globs: ["leap.yaml"]
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -81,25 +81,47 @@ platform. Internal terms never reach the user.
 server compares the version with the one before it and records the step in
 the version's comparison group, which the analysis report shows as progress.
 
-- `note`: one or two sentences on what this round changed. `fixes`: one item
-  per target of the plan (section 7) that is a failure mode of the previous
-  version, by its id or number there, with what was done, at most 300
-  characters each. The team reads both in the report: write what was done,
-  in the plain wording above.
-- Name the two versions and repeat the counts the tool returns and its line
-  about the group, in its words; add no failure-mode verdicts of your own.
-  Give the report link when the answer has one. Otherwise its `nextStep` is
-  the analysis report, where the progress shows: the next round writes it
-  (section 8), and section 9 offers it for the final version.
+- `note`: one or two sentences on what this round changed, at most 300
+  characters. `fixes`: one item per target of the plan (section 7) that is a
+  failure mode of the previous version, by its id or number there, with what
+  was done, at most 300 characters each. The team reads both in the report:
+  write what was done, in the plain wording above.
+- Report what the answer's `nextStep` says to report, the way it says: it
+  decides what is named, failure modes included, and how the step's verdict
+  is stated. Use the answer's own words (its `summary`, each failure mode's
+  state as given) and no category of your own. Name the two versions. Don't
+  build a sentence of your own from the two means in `group.step.overall`:
+  each is over that version's own samples, while the change is measured on
+  the samples both have. When `group.step.sharedSamples.reading` is there,
+  follow it. Say that the counts of failure modes this version does not flag
+  are over the whole group of versions, each as last measured, not this step
+  alone.
+- Give the report link when the answer has one (`version.report`). Otherwise
+  its `nextStep` is the analysis report, where the progress shows: the next
+  round writes it (section 8), and section 9 offers it for the final version.
 - `offerNewGroup` in the answer: ask once, as multiple choice, giving its
-  reason: keep adding to this group of versions, or start a new one at this
-  version. Your recommendation first; inside a fixing run that is usually to
-  keep the group, so every round stays in one progression. Call again with
-  the choice, `group: continue` or `group: new`. After `group: new`, say what
-  the tool says about the new group.
+  reason and what each choice does. Keep adding: this version stays in the
+  group of versions. Start a new one: this version becomes the first of a
+  new group of versions and is compared with nothing, the earlier history
+  stays with the earlier versions and their reports, and the choice can be
+  undone (they ask you; `group: continue` does it). Your recommendation
+  first; inside a fixing run that is usually to keep the group, so every
+  round stays in one progression. The question ends the message: the report
+  link waits until the user has answered. Call again with the choice,
+  `group: continue` or `group: new`.
+- The user is never told a tool call. The answer's `changeGroup` is for you
+  alone: the call that changes the group of versions, made only when the
+  user asks. To the user say "ask me to start a new group of versions".
+- After `group: continue` the answer repeats the comparison: don't report it
+  again. One sentence that this version stays in the group of versions (the
+  tool's own, when the answer has one), then the report link, if any.
+- After `group: new` the answer has state `first`: give its `groupLine`,
+  which names the group of versions left, and the link to that group's last
+  report (`start.leftReport`) when there is one, then the report link, if
+  any.
 - An answer of `computing`: call again, as it says.
-- No comparison in the answer (a refusal, a first version): its reason in one
-  sentence.
+- Any other answer without a comparison (a refusal, the first version of a
+  project): what it says, in one sentence.
 
 Otherwise one line instead, "Ask me to compare it with the previous
 version.", with no reload step and no error.

@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-integration-creation -->
-<!-- Tensorleap skill 'tensorleap-integration-creation' v0.14.0, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-integration-creation' v0.14.1, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
 # Writing a Tensorleap integration
 
 You are authoring `leap_integration.py` (the decorator-based style), not the
@@ -1402,18 +1402,48 @@ refused → wait a minute and rerun it. If they have no such email and more than
      offered. When the `Version comparison` line (Preflight gate) said ENABLED
      and `tl_compare_versions` is listed, call it with the project and this
      version and nothing else (no `note`): the server compares it with the
-     same person's previous version and records the step. Name the two
-     versions and repeat the counts the tool returns and its line about the
-     group, in its words; add no failure-mode verdicts of your own. Give the
-     report link when the answer has one; otherwise its `nextStep` is the
-     analysis report, where the progress shows, and this step already starts
-     or offers it: don't offer it twice. `offerNewGroup` in the answer: ask
-     once, giving its reason, whether to keep adding to this group of
-     versions or start a new one at this version, then call again with
-     `group: continue` or `group: new` (on a Free Tier server skip the
-     question and go on to the analysis; the tool offers it again next
-     time). An answer of `computing`: call again, as it says. No comparison
-     in the answer (a refusal, a first version): its reason in one sentence.
+     same person's previous version and records the step.
+     - **What to report.** What the answer's `nextStep` says to report, the
+       way it says: it decides what is named, failure modes included, and
+       how the step's verdict is stated. Use the answer's own words (its
+       `summary`, each failure mode's state as given) and no category of
+       your own. Name the two versions. Don't build a sentence of your own
+       from the two means in `group.step.overall`: each is over that
+       version's own samples, while the change is measured on the samples
+       both have. When `group.step.sharedSamples.reading` is there, follow
+       it. Say that the counts of failure modes this version does not flag
+       are over the whole group of versions, each as last measured, not
+       this step alone.
+     - **The report.** A report link in the answer (`version.report`): give
+       it, and drop this step's offer of a new analysis report unless the
+       user asks for one. No link: `nextStep` is the analysis report, where
+       the progress shows, and this step already starts or offers it: don't
+       offer it twice.
+     - **`offerNewGroup` in the answer.** Ask once, giving its reason and
+       what each choice does. Keep adding: this version stays in the group
+       of versions. Start a new group: this version becomes the first of a
+       new group and is compared with nothing, the earlier history stays
+       with the earlier versions and their reports, and the choice can be
+       undone (they ask you; `group: continue` does it). The question ends
+       the message: the report link or offer waits until the user has
+       answered. Then call again with `group: continue` or `group: new` (on
+       a Free Tier server skip the question and go on to the analysis; the
+       tool offers it again next time).
+     - **Never a tool call to the user.** The answer's `changeGroup` is for
+       you alone: the call that changes the group, made only when the user
+       asks. To the user say "ask me to start a new group".
+     - **After `group: continue`** the answer repeats the comparison: don't
+       report it again. One sentence that this version stays in the group
+       of versions (the tool's own, when the answer has one), then the
+       report link or offer.
+     - **After `group: new`** the answer has state `first`: give its
+       `groupLine`, which names the group left, and the link to that group's
+       last report (`start.leftReport`) when there is one, then the report
+       link or offer.
+     - An answer of `computing`: call again, as it says. Any other answer
+       without a comparison (a refusal, the first version of a project):
+       what it says, in one sentence.
+
      Gate DISABLED or the tool not listed: one line, "Ask me to compare it
      with the previous version.", with no reload step and no error.
    - **`FAILED`** (`stage=push` or `stage=evaluate`; `run_status` is `FAILED`,
