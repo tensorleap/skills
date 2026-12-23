@@ -419,9 +419,10 @@ preprocessing mismatch, a poor checkpoint rule. One or two candidates.
     again (`heldOutRepeat`, above). On newer platforms it can still
     carry the platform's samples to label, always with 0 to acquire; that is
     expected, and the 0 does not mean enough were found. If you use them,
-    handle them like any insight's (the rows below: view, thin, refill). An
-    insight the platform flags (`is_train_aggressor`) but the analysis
-    cleared (`trainAggressor` false) is inside it. Its 0 to acquire is set
+    handle them like any insight's (the rows below: view and report;
+    remove only unusable picks). An insight the platform flags
+    (`is_train_aggressor`) but the analysis cleared (`trainAggressor`
+    false) is inside it. Its 0 to acquire is set
     by the platform, not measured: plan acquisition only where the analysis
     card recommends collecting more data for it, and size it from the
     evidence, not from that 0.
@@ -445,13 +446,20 @@ preprocessing mismatch, a poor checkpoint rule. One or two candidates.
 - The platform's to-label list is the base and is presented as a Tensorleap
   result: the insight's `fixing_samples.csv` rows marked `recommended` in
   its `suggestion` column (every row when the file has no such column).
-  View the picks. Thin near-duplicates by scene, time, camera or source;
-  refill from the next ranks, the rows whose `suggestion` is `additional`,
-  in file order (the `state` column can also say `additional`: that is the
+  The platform has already decided how far to spread these picks: it
+  spreads them only when its own ranking is redundant for the insight, and
+  otherwise keeps the ranking. Do not thin, re-rank or re-spread them,
+  near-duplicates included: a close group of picks can be deliberate,
+  serving failing samples that sit close together. View the picks and
+  report what you see (for example a burst from one scene, time, camera or
+  source) without changing the list. Remove a pick only when it is clearly
+  unusable (corrupt, blank, or not the kind of input the model is used on,
+  such as a test pattern or an image from an unrelated dataset); refill each
+  from the next ranks, the rows whose `suggestion` is `additional`, in file
+  order (the `state` column can also say `additional`: that is the
   sample's data split, and a `recommended` row with that state is one of
-  the platform's picks); report
-  how many were thinned and by which field. You may add picks; mark each
-  row `platform` or `agent`.
+  the platform's picks); report how many were removed and why. Do not add
+  picks of your own.
 - Zero to label: the platform searched one latent space and found no
   candidates precise enough. It does not mean the pool has none. Raise the
   insight as "needs targeted labeling" and say this. It may also go to A.4.
