@@ -128,8 +128,8 @@ def cmd_digest(args):
     export_dir = manifest.get("dir") or out_dir
     insights = manifest.get("insights") or []
     if not insights:
-        print("the export has no insights: generate insights in the UI "
-              "(Population Exploration -> Insights) or pick another version", file=sys.stderr)
+        print("the export has no insights: call tl_get_insights and follow its nextStep "
+              "(Step 3, \"No insights in the export\"), or pick another version", file=sys.stderr)
         raise SystemExit(5)
 
     digests, order = {}, []

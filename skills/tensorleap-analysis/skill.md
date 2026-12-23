@@ -11,7 +11,7 @@ description: >
   report to the project's Reports tab, with evidence, the samples behind
   each finding, and concrete action items for an ML engineer.
 group: tensorleap
-version: 0.7.1
+version: 0.7.2
 globs: ["leap.yaml"]
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -260,9 +260,22 @@ not a previous export, or holds another version's export, ask the user
 before exporting into a new subdirectory. Any other error from the tool is
 final: relay it.
 If `skipped` says sample lists are off, continue with the engine payloads
-only. If no insights exist for that version, tell the user to generate
-insights in the UI (Population Exploration -> Insights) or pick another
-version, and stop. Then run:
+only.
+
+**No insights in the export.** The version has none; one possible reason is
+an evaluation that ended without looking for failure modes. Before
+`digest`, call `tl_get_insights` and do what
+its `nextStep` says: ask the user whether to generate them now or to pick
+another version. On yes, call `tl_regenerate_insights` with mode `add`
+(never `replace`: it also deletes the failure modes of other versions that
+share the evaluation data), wait with `tl_wait_for_job`, and export again.
+If the user says no, or the run adds none, stop: say the version has no
+insights to report, and that its failure-mode settings decide what a run
+looks for (`tl_get_insight_settings` shows them). `tl_regenerate_insights`
+missing (an older server): tell the user to generate insights in the UI
+(Population Exploration -> Insights) or pick another version, and stop.
+
+Then run:
 
 ```
 python3 {{scripts_dir}}/tl_api.py digest tensorleap-analysis/<version>
