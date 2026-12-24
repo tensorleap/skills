@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-analysis -->
-<!-- Tensorleap skill 'tensorleap-analysis' v0.7.2, generated from skills/tensorleap-analysis/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-analysis' v0.7.3, generated from skills/tensorleap-analysis/skill.md; do not edit here. -->
 # Analyzing Tensorleap results
 
 You produce a report the team reads in the project's Reports tab (plus a
@@ -885,7 +885,7 @@ command; no bullet lists:
    open Tensorleap the way you did when you registered; the report is in
    the project's **Reports** tab." With a `tunnel:` line, also give that
    command in one code block and say to keep the tunnel open while
-   reviewing: the link reaches the server through it (`localhost:4589` on
+   reviewing: the link reaches the server through it (its `localhost` is
    the user's own machine). If the command contains `<server>` (the session
    came through a local forward such as AWS SSM, so the script can't know
    the machine's address), tell the user to replace it with the address

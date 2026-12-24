@@ -11,7 +11,7 @@ description: >
   report to the project's Reports tab, with evidence, the samples behind
   each finding, and concrete action items for an ML engineer.
 group: tensorleap
-version: 0.7.2
+version: 0.7.3
 globs: ["leap.yaml"]
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -904,7 +904,7 @@ command; no bullet lists:
    open Tensorleap the way you did when you registered; the report is in
    the project's **Reports** tab." With a `tunnel:` line, also give that
    command in one code block and say to keep the tunnel open while
-   reviewing: the link reaches the server through it (`localhost:4589` on
+   reviewing: the link reaches the server through it (its `localhost` is
    the user's own machine). If the command contains `<server>` (the session
    came through a local forward such as AWS SSM, so the script can't know
    the machine's address), tell the user to replace it with the address
