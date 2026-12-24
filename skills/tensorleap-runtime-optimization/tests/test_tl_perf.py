@@ -214,11 +214,13 @@ class HelperTest(unittest.TestCase):
         tl_perf.run_model(lm, specs, [np.ones((1, 3), np.float64), np.array([7.0], np.float32)])
         self.assertEqual(seen, {"x": np.dtype("float32"), "lengths": np.dtype("int64")})
 
-    def test_expected_total_counts_startup_once(self):
+    def test_expected_total_counts_startup_once_per_worker(self):
         p = {"dataset": {"state_lengths": {"training": 6, "validation": 4}},
              "startup": {"stats": {"mean": 2.0}}}
         costs = {"generation": 0.1, "inference": 0.02, "metrics": 0.01, "visualizers": 0.5}
-        self.assertAlmostEqual(tl_perf.expected_total(p, costs, 3), 2.0 + 10 * 0.13 + 3 * 0.5)
+        w = tl_perf.DEFAULT_STARTUP_WORKERS
+        self.assertAlmostEqual(tl_perf.expected_total(p, costs, 3), w * 2.0 + 10 * 0.13 + 3 * 0.5)
+        self.assertAlmostEqual(tl_perf.expected_total(p, costs, 3, 10), 10 * 2.0 + 10 * 0.13 + 3 * 0.5)
         del p["startup"]
         self.assertAlmostEqual(tl_perf.expected_total(p, costs, None), 10 * 0.13 + 10 * 0.5)
 
@@ -288,6 +290,98 @@ class InstanceMetricRegistryTest(unittest.TestCase):
         binder = NS(global_leap_binder=NS(setup_container=sc))
         with mock.patch.dict(sys.modules, {"code_loader": NS(), "code_loader.inner_leap_binder": binder}):
             self.assertIn((h, "metric", "instance_iou"), list(tl_perf.iter_registry()))
+
+
+class PushUploadCheckTest(unittest.TestCase):
+    """`leap push` ignores the output dir's .gitignore: preflight must see when leap.yaml reaches it."""
+
+    def write(self, root, text):
+        with open(os.path.join(root, "leap.yaml"), "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+    def test_include_glob_reaches_the_output_dir(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "entryFile: leap_integration.py\ninclude:\n    - leap_integration.py\n"
+                             "    - tensorleap/**\nexclude:\n    - tensorleap/__pycache__/**\n")
+            self.assertTrue(tl_perf.push_would_upload(root, "tensorleap/runtime-optimization/runs/001/a.npz"))
+            self.assertFalse(tl_perf.push_would_upload(root, "tensorleap/__pycache__/x.pyc"))
+            self.assertFalse(tl_perf.push_would_upload(root, "train.py"))
+
+    def test_no_include_list_uploads_everything(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "entryFile: leap_integration.py\n")
+            self.assertTrue(tl_perf.push_would_upload(root, "tensorleap/runtime-optimization/x.npz"))
+            self.assertFalse(tl_perf.push_would_upload(root, ".tensorleap/state.json"))
+
+    def test_exclude_line_from_the_finding_clears_it(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "include:\n    - '**'\nexclude:\n    - tensorleap/runtime-optimization/**\n")
+            self.assertFalse(tl_perf.push_would_upload(root, "tensorleap/runtime-optimization/runs/001/a.npz"))
+            self.assertTrue(tl_perf.push_would_upload(root, "leap_integration.py"))
+
+    def test_flow_lists_comments_and_braces(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "include: [leap_integration.py, 'tensorleap/*.py']  # code only\n")
+            self.assertFalse(tl_perf.push_would_upload(root, "tensorleap/runtime-optimization/a.npz"))
+            self.assertTrue(tl_perf.push_would_upload(root, "tensorleap/preprocess.py"))
+            self.write(root, "include:\n    - tensorleap/**   # everything\n"
+                             "exclude: [tensorleap/runtime-optimization/**]\n")
+            self.assertFalse(tl_perf.push_would_upload(root, "tensorleap/runtime-optimization/a.npz"))
+            self.write(root, "include:\n  - '{src,tensorleap}/**'\nexclude:\n  - tensorleap/runtime-optimization/**  # x\n")
+            self.assertFalse(tl_perf.push_would_upload(root, "tensorleap/runtime-optimization/a.npz"))
+            self.assertTrue(tl_perf.push_would_upload(root, "src/model.py"))
+            self.assertFalse(tl_perf.push_would_upload(root, "other/model.py"))
+
+    def test_braces_in_a_flow_list_stay_one_item(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "include: ['{leap_integration,utils}.py', \"a,b.py\", '{src,lib}/**']\n")
+            self.assertEqual(tl_perf.read_leap_yaml_patterns(root)[0],
+                             ["{leap_integration,utils}.py", "a,b.py", "{src,lib}/**"])
+            self.assertTrue(tl_perf.push_would_upload(root, "utils.py"))
+            self.assertTrue(tl_perf.push_would_upload(root, "lib/x.py"))
+            self.assertFalse(tl_perf.push_would_upload(root, "tensorleap/runtime-optimization/a.npz"))
+
+    def test_flow_list_ends_at_its_own_bracket(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "include: [a.py, '**']  # keep [runs] out\n")
+            self.assertEqual(tl_perf.read_leap_yaml_patterns(root)[0], ["a.py", "**"])
+            self.assertTrue(tl_perf.push_would_upload(root, "tensorleap/runtime-optimization/a.npz"))
+
+    def test_flow_list_over_several_lines(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "include: [leap_integration.py,  # entry\n"
+                             "  # the package\n  'tensorleap/**']\nexclude:\n  - '**/*.pyc'\n")
+            self.assertEqual(tl_perf.read_leap_yaml_patterns(root),
+                             (["leap_integration.py", "tensorleap/**"], ["**/*.pyc"]))
+            self.assertTrue(tl_perf.push_would_upload(root, "tensorleap/runtime-optimization/a.npz"))
+
+    def test_unclosed_brace_is_a_plain_character(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "include:\n  - 'odd{name/**'\n  - '{a,b'\n")
+            self.assertTrue(tl_perf.push_would_upload(root, "odd{name/x.py"))
+            self.assertTrue(tl_perf.push_would_upload(root, "{a,b"))
+            self.assertFalse(tl_perf.push_would_upload(root, "tensorleap/runtime-optimization/a.npz"))
+
+    def test_dot_slash_exclude_does_not_exclude(self):
+        """leap push joins include patterns to the project dir but matches excludes as written."""
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "include:\n  - ./tensorleap/**\nexclude:\n  - ./tensorleap/runtime-optimization/**\n")
+            self.assertTrue(tl_perf.push_would_upload(root, "tensorleap/runtime-optimization/a.npz"))
+
+    def test_preflight_finding(self):
+        class Args:
+            out = tl_perf.DEFAULT_OUT
+        with tempfile.TemporaryDirectory() as root:
+            Args.root = root
+            self.write(root, "include:\n    - tensorleap/**\n")
+            findings = []
+            tl_perf._upload_findings(Args, findings)
+            self.assertEqual([f["code"] for f in findings], ["push-uploads-artifacts"])
+            self.assertEqual(findings[0]["exclude_pattern"], "tensorleap/runtime-optimization/**")
+            self.write(root, "include:\n    - leap_integration.py\n")
+            findings = []
+            tl_perf._upload_findings(Args, findings)
+            self.assertEqual(findings, [])
 
 
 if __name__ == "__main__":
