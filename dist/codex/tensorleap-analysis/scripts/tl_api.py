@@ -856,6 +856,23 @@ def _ssh_server_address(ssh_connection):
     return addr
 
 
+def _server_port_on_this_machine():
+    """The port the Tensorleap server listens on here, from the `API Url:` line of
+    `leap auth whoami`, or None: no leap CLI, no such line, or a server on another machine."""
+    cli = shutil.which(os.environ.get("TL_CLI") or "leap")
+    if not cli:
+        return None
+    try:
+        out = subprocess.run([cli, "auth", "whoami"], stdin=subprocess.DEVNULL, capture_output=True,
+                             text=True, timeout=10).stdout
+        url = urllib.parse.urlsplit(re.search(r"^API Url:\s*(\S+)", out, re.M).group(1))
+        if url.hostname not in ("localhost", "127.0.0.1"):
+            return None
+        return url.port or (443 if url.scheme == "https" else 80)
+    except (OSError, subprocess.SubprocessError, AttributeError, ValueError):
+        return None
+
+
 def cmd_open_report(args):
     link = urllib.parse.urlsplit(args.link)
     if link.scheme not in ("http", "https") or not link.hostname:
@@ -886,8 +903,10 @@ def cmd_open_report(args):
             ssh = (os.environ.get("SSH_CONNECTION") or "").split()
             host = f"{_or_placeholder(getpass.getuser, '<user>')}@" + (
                 _ssh_server_address(ssh) if len(ssh) > 2 else _or_placeholder(socket.gethostname, "<host>"))
+            # the link's port is the one the user's browser uses, which a tunnel can map to
+            # another port here
             port = link.port or (443 if link.scheme == "https" else 80)
-            lines.append(f"tunnel: ssh -N -L {port}:localhost:{port} {host}")
+            lines.append(f"tunnel: ssh -N -L {port}:localhost:{_server_port_on_this_machine() or port} {host}")
     print("\n".join(lines))
 
 

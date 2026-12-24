@@ -24,9 +24,19 @@ def fake_openers(script='echo "$1" >> "{log}"'):
     return bindir, log
 
 
+def fake_leap(api_url):
+    """A `leap` whose `auth whoami` starts with the line the real one prints first."""
+    path = os.path.join(tempfile.mkdtemp(), "leap")
+    with open(path, "w") as f:
+        f.write(f'#!/bin/sh\necho "API Url: {api_url}"\necho "User email: someone@example.com"\n')
+    os.chmod(path, os.stat(path).st_mode | stat.S_IEXEC)
+    return path
+
+
 def run(link, **env):
     base = {k: v for k, v in os.environ.items()
             if k not in ("SSH_CONNECTION", "SSH_TTY", "DISPLAY", "WAYLAND_DISPLAY")}
+    base["TL_CLI"] = "no-leap-on-this-machine"  # never the leap CLI of whoever runs the checks
     base.update(env)
     return subprocess.run([sys.executable, os.path.join(HERE, "tl_api.py"), "open-report", link],
                           capture_output=True, text=True, env=base)
@@ -60,6 +70,18 @@ def check_ssh_session_says_how_to_reach_a_server_on_this_machine():
     assert "not opened: SSH session" in r.stdout
     assert f"report: {LOCAL}" in r.stdout
     assert "tunnel: ssh -N -L 4589:localhost:4589 " in r.stdout and "@10.0.0.5" in r.stdout
+
+
+def check_tunnel_ends_at_the_port_the_server_listens_on():
+    # the link carries the port of the user's browser; here it is a tunnel's local end
+    tunnelled = "http://localhost:8089/project/p1/dashboard?report=r1"
+    ssh = "1.2.3.4 51000 10.0.0.5 22"
+    r = run(tunnelled, SSH_CONNECTION=ssh, TL_CLI=fake_leap("http://localhost:4589/api/v2"))
+    assert r.returncode == 0, r.stderr
+    assert "tunnel: ssh -N -L 8089:localhost:4589 " in r.stdout, r.stdout
+    # a leap CLI signed in to a server on another machine says nothing about this one
+    r = run(tunnelled, SSH_CONNECTION=ssh, TL_CLI=fake_leap("https://api.acme.tensorleap.ai/api/v2"))
+    assert "tunnel: ssh -N -L 8089:localhost:8089 " in r.stdout, r.stdout
 
 
 def check_loopback_ssh_address_becomes_a_placeholder():
