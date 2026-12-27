@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-install -->
-<!-- Tensorleap skill 'tensorleap-install' v0.1.24, generated from skills/tensorleap-install/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-install' v0.1.25, generated from skills/tensorleap-install/skill.md; do not edit here. -->
 # Install Tensorleap
 
 `leap server install` creates a single-node k3d Kubernetes cluster inside Docker, then installs
@@ -52,7 +52,8 @@ Hard rules:
   session restarted, the output was cut), read `<data-dir>/next-steps.txt` (it holds those
   closing lines; `leap server info` shows the data dir) and relay it the same way. No such file
   (an older leap) → tell the user to open the server's address and register; the signup and
-  activation pages give the other steps.
+  activation pages give the other steps. `leap server upgrade` ends with the upgrade actions
+  instead; [Upgrading](#upgrading-leap-server-upgrade) says how to relay those.
 - **Run every `leap` command on its own:** no `| grep`, `| tail`, `; echo …`, `&& …` or
   `$(leap …)` around it. Codex runs `leap` outside its sandbox only when a rule allows `leap`
   and the whole command is that `leap` command. **Under Codex** that also rules out `&` and
@@ -723,13 +724,23 @@ means [reinstall](#reinstalling-leap-server-reinstall) instead. A specific versi
 1. Run Step 0 — recall the recorded setup.
 2. Re-export the machine's proxy env vars in this shell first if the notes say the machine
    needs them (they don't survive new terminals or sudo).
-3. **Warn about all four side effects** and get confirmation — projects and data survive, but:
+3. **Check what this upgrade requires, before you run it.** A release can need work from the
+   user: a model format that is no longer accepted, a changed command, a manual step. Read
+   `https://raw.githubusercontent.com/tensorleap/helm-charts/master/RELEASE_NOTES.md` (its top
+   says how to read it). Upgrade moves to the latest version, so for every release newer than
+   the installed one (`leap server info` prints `version:`) read `Action required on upgrade`.
+   Check each entry's `Affected if` against this install and the user's projects. Tell the user
+   the entries that apply and name the ones you could not check. Help the user do the ones
+   whose `Do` says "before the upgrade", and go on only when they are done. A release marked
+   "Not assessed", or missing from the file, says nothing either way: tell the user it was not
+   checked. Cannot read the file (airgap, no such file) → say so and go on.
+4. **Warn about all four side effects** and get confirmation — projects and data survive, but:
    running jobs are killed (long evaluates are better restarted clean); **existing insights can
    be deleted and regenerated** — say this out loud, it is user-visible data loss; a customer
    deliberately pinned to a **special tag** is silently moved off it (use `install --tag`
    instead); and on older installs the first push afterwards rebuilds the dependency image
    (12–20 min).
-4. Run **on the server itself** (not from a client machine):
+5. Run **on the server itself** (not from a client machine):
    `leap cli upgrade`, then `leap server upgrade`, each as its own command — the team's rule
    is always both together.
    **Needs a real terminal.** The reinstall confirmation is written to the TTY, so a
@@ -739,7 +750,7 @@ means [reinstall](#reinstalling-leap-server-reinstall) instead. A specific versi
    prompt you cannot see. Use `ssh -t`, or pass `-y` to answer the prompts non-
    interactively (for `upgrade`, `-y` auto-confirms the reinstall — jobs die, data
    survives; it cannot change the version, since upgrade always resolves to latest).
-5. Expect the "reinstall is required" prompt — it is the **norm, not the exception**. It fires
+6. Expect the "reinstall is required" prompt — it is the **norm, not the exception**. It fires
    on any of: a stuck/failed helm release, an app-version change, a k3s image change, any
    infra-value change (GPU selection, airgap sync registries), any cluster-param change (ports,
    TLS port, volumes, cpu-limit, image-caching), or an airgap↔online flip. Confirm with the
@@ -749,13 +760,27 @@ means [reinstall](#reinstalling-leap-server-reinstall) instead. A specific versi
    falls back to defaults — port 4589/5699, domain localhost, **no TLS, no proxy** — and goes
    straight to a reinstall. Restore those values from `install-notes.md` and pass them to an
    `install` instead.
-6. Verify: pods settle (give them a few minutes), hard-refresh the browser
+7. **Relay the upgrade actions.** A successful `leap server upgrade` ends with one of:
+   `Action required on upgrade (<old> to <new>):` and the entries of the releases it crossed,
+   `No upgrade action is recorded for <old> to <new>.`, or
+   `Upgrade actions for <old> to <new> were not checked`. Lines `Not checked for upgrade
+   actions:` and `The release notes start at` name releases nobody assessed. Show the user
+   everything from that opening line to the end of the output, word for word, then check each
+   entry's `Affected if` and help with the ones that apply.
+   If you did not see how the upgrade ended, first confirm with `leap server info` that the
+   version changed, then read `<data-dir>/next-steps.txt` (`leap server info` shows the data
+   dir). It holds the upgrade's closing lines only when it starts with one of the three
+   openings above; a file that starts otherwise is left from an earlier install, so don't relay
+   it here. None of the three, in the output or in the file: the version did not change, or
+   this leap is older and prints no upgrade actions; rely on what you found in step 3 of this
+   list.
+8. Verify: pods settle (give them a few minutes), hard-refresh the browser
    (Ctrl/Cmd+Shift+R), re-run `leap auth login` if the CLI complains. If it fails with
    `pre-upgrade hooks failed: timed out waiting for the condition` — the most common
    upgrade-phase failure — triage Mongo before retrying (catalog #18b).
-7. **Confirm what's actually running** (users can't tell after a self-serve update):
+9. **Confirm what's actually running** (users can't tell after a self-serve update):
    `leap server info`, and check the UI's version indicator.
-8. Update `install-notes.md` (below).
+10. Update `install-notes.md` (below).
 
 **What "latest" actually means here.** `upgrade` resolves against the repo's `manifest-*`
 GitHub releases, *not* the `tensorleap-*` chart releases — it scans releases newest-first and
