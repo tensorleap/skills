@@ -117,11 +117,13 @@ class CompareVerdicts(unittest.TestCase):
 
     def test_each_change_must_earn_its_own_gain(self):
         """After an accepted fix, an unchanged re-run must not ride on the earlier win."""
+        # One startup worker: the synthetic startup is a large share of its tiny code time, and
+        # counting it per worker would multiply its run-to-run noise into a false "gain".
         self.profile(SYNTH_REDUNDANT="1", SYNTH_DECODE_MS="4")
         self.profile(SYNTH_REDUNDANT="1", SYNTH_DECODE_MS="4", SYNTH_CACHE="1")
-        self.assertEqual(self.synth.run("compare").returncode, tl_perf.EXIT_OK)   # accepted
+        self.assertEqual(self.synth.run("compare", "--startup-workers", "1").returncode, tl_perf.EXIT_OK)
         self.profile(SYNTH_REDUNDANT="1", SYNTH_DECODE_MS="4", SYNTH_CACHE="1")   # nothing changed
-        proc = self.synth.run("compare")
+        proc = self.synth.run("compare", "--startup-workers", "1")
         self.assertEqual(proc.returncode, tl_perf.EXIT_NO_GAIN, proc.stdout + proc.stderr)
         totals = self.synth.result("compare.json")["integration_code_seconds"]
         self.assertGreater(totals["cumulative_gain"], 0.05)       # still far better than baseline

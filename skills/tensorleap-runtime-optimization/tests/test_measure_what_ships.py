@@ -4,6 +4,7 @@ the accepted run in score/report, correctness fixes, and import/lru_cache memory
 
     python -m unittest discover -s tests -v
 """
+import argparse
 import functools
 import json
 import os
@@ -123,7 +124,39 @@ class GateAndAcceptedRunTest(unittest.TestCase):
              "startup": {"stats": {"mean": 2.0}}}
         costs = {"generation": 0.1, "inference": 5.0, "metrics": 0.01, "visualizers": 0.5}
         self.assertAlmostEqual(tl_perf.model_total(p, costs), 50.0)
-        self.assertAlmostEqual(tl_perf.code_total(p, costs, 3), 2.0 + 10 * 0.11 + 3 * 0.5)
+        self.assertAlmostEqual(tl_perf.code_total(p, costs, 3),
+                               tl_perf.DEFAULT_STARTUP_WORKERS * 2.0 + 10 * 0.11 + 3 * 0.5)
+
+    def test_large_dataset_startup_fix_clears_the_gain_bar(self):
+        """A 22.5 s -> 2.6 s per-worker preprocess fix on 97,816 samples (a real run that the
+        old once-only count rejected as no gain) passes the 5% bar once startup is per worker."""
+        def profile(startup):
+            return {"dataset": {"state_lengths": {"training": 17754, "validation": 2500, "test": 77562}},
+                    "startup": {"stats": {"mean": startup}}}
+        costs = {"generation": 0.004, "inference": 0.002, "metrics": 0.001, "visualizers": 0.0}
+
+        def gain(workers):
+            before = tl_perf.code_total(profile(22.5), costs, None, workers)
+            after = tl_perf.code_total(profile(2.6), costs, None, workers)
+            return (before - after) / before
+        self.assertLess(gain(1), 0.05)
+        self.assertGreater(gain(tl_perf.DEFAULT_STARTUP_WORKERS), 0.05)
+
+    def test_startup_workers_follow_the_latest_run(self):
+        with tempfile.TemporaryDirectory() as out:
+            self.assertEqual(tl_perf.startup_workers(out), tl_perf.DEFAULT_STARTUP_WORKERS)
+            tl_perf.write_json(os.path.join(out, "score.json"), {"startup_workers": 8})
+            self.assertEqual(tl_perf.startup_workers(out), 8)
+            tl_perf.write_json(os.path.join(out, "compare.json"), {"startup_workers": 12})
+            os.utime(os.path.join(out, "score.json"), (1, 1))
+            self.assertEqual(tl_perf.startup_workers(out), 12)
+            self.assertEqual(tl_perf.startup_workers(out, 2), 2)
+
+    def test_startup_workers_must_be_positive(self):
+        self.assertEqual(tl_perf.positive_int("3"), 3)
+        for bad in ("0", "-2"):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                tl_perf.positive_int(bad)
 
     def test_score_and_report_read_the_accepted_run(self):
         with tempfile.TemporaryDirectory() as out:
