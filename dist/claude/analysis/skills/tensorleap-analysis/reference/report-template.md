@@ -334,10 +334,9 @@ chip, never restate severity in `chips`. Card content, in render order:
    When the digest carries `add_test_link` (the insight has engine-made
    `automatic_tests`), add `test` = `{"hint": "<the test condition in one
    phrase, e.g. cross-entropy stays below 0.46 on this group>"}`. The card
-   then offers **Add the regression test**, which opens the platform; there
-   the user confirms creating the test (nothing is created without their
-   click). For a sub-based card, look at the sub-insight's own
-   `add_test_link` and take the hint from its own test.
+   then offers **Add the regression test**; the user confirms creating the
+   test before anything is created. For a sub-based card, look at the
+   sub-insight's own `add_test_link` and take the hint from its own test.
 
 ## report.json schema
 

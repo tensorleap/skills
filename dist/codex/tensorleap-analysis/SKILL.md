@@ -894,11 +894,12 @@ command; no bullet lists:
    the machine's address), tell the user to replace it with the address
    they use to reach this machine.
    **The Progress sentence** comes here, one sentence of its own, by the
-   `state` of the `tl_compare_versions` answer. `ready`: "At the end of the
-   report, **Progress** shows what changed since <the reference version's
-   name>." (no name in the answer: "the previous version"). `computing`:
-   "**Progress**, at the end of the report, fills in when the comparison is
-   ready." (no waiting, no second call, no question). When the round below
+   `state` of the `tl_compare_versions` answer. `ready`: "The report shows
+   what changed since <the reference version's name>." (no name in the
+   answer: "the previous version"). `computing`: "The report will show what
+   changed since the previous version when the comparison is ready." (no
+   waiting, no second call, no question). Name no place in the report for
+   it: where it sits depends on the server's version. When the round below
    will ask about a new group of versions (`offerNewGroup` in the answer,
    not asked yet for this version in this session), the same sentence ends
    ", and one question about it follows." No counts, no failure mode by
