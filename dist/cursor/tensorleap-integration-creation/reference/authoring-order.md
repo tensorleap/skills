@@ -450,16 +450,33 @@ batched: the evaluate runs one sample per batch and the engine warns to pad.
 
 ## Step 9 — expand beyond the first sample, then optional interfaces
 
-`leap_binder.check()` / `check_dataset()` validate only the FIRST sample. Expand:
+`leap_binder.check()` / `check_dataset()` validate only the FIRST sample. Expand
+to several samples that differ. Datasets are often sorted, so the first ids of a
+split can all be one class, or all empty images, and a loss that breaks on the
+others passes. Pick by whatever makes samples different in this task, from data
+`preprocess` already holds, so choosing them loads nothing:
 
 ```python
+def varied_samples(subset, key, n=4):
+    """Up to n ids, each with a different key(sample_id)."""
+    picked = {}
+    for sample_id in subset.sample_ids:
+        picked.setdefault(key(sample_id), sample_id)
+        if len(picked) == n:
+            break
+    return list(picked.values())
+
+
 if __name__ == "__main__":
-    subsets = preprocess()
-    for subset in subsets:
+    for subset in preprocess():
         if subset.state not in {DataStateType.training, DataStateType.validation}:
             continue
-        for sample_id in subset.sample_ids[:3]:
+        records = subset.data["records_by_id"]
+        # classification: one sample per class
+        for sample_id in varied_samples(subset, key=lambda i: records[i]["label"]):
             integration_test(sample_id, subset)
+        # detection / segmentation: key=lambda i: min(len(records[i]["boxes"]), 2)
+        # gives an empty image, one with a single object, and one with several
 ```
 
 Catches sample-specific missing files, shape drift, label edge cases, metadata
