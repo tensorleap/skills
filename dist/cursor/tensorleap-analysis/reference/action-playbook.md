@@ -375,15 +375,17 @@ in one line, because it tells the reader in what SENSE the group is a group:
 
 | Name (typical) | Translation |
 |---|---|
-| `classification-semantic` | similar in the features that drive the model's class decision, the model treats these samples alike |
-| `image-non-semantic` | visually similar (low-level appearance), regardless of class |
+| `<prediction>-semantic` (`classes-semantic`) | similar in the features that drive the model's prediction, the model treats these samples alike |
+| `<input>-non-semantic` (`image-non-semantic`) | similar in the input itself, regardless of class; for an image, visually similar (low-level appearance) |
+| `failure-aligned` | similar in how the model fails on them and in the metadata that goes with it |
 | `foreground` | similar main subject/foreground, background discounted |
 | `balanced` | a general-purpose mix of semantic and visual similarity |
 
-Unknown name → write "grouped in the project's '<name>' representation" and
-move on; never guess. The latent space also colors the diagnosis: a cluster
+The first two names are built from the model's own prediction and input names, so
+match the ending, `-non-semantic` first. Unknown name → write "grouped in the
+project's '<name>' representation" and move on; never guess. The latent space also colors the diagnosis: a cluster
 in a non-semantic space is about appearance (corruptions, lighting, domains),
-while a cluster in the classification-semantic space is about how the model
+while a cluster in a `<prediction>-semantic` space is about how the model
 reasons (confusions, label boundaries).
 
 ## Action-item style
