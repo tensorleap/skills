@@ -12,7 +12,7 @@ description: >
   custom Keras layers). Drives a progressive author -> run -> read -> fix loop
   and keeps the integration runnable at every step.
 group: tensorleap
-version: 0.14.1
+version: 0.14.2
 globs: ["leap_integration.py", "leap.yaml"]
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -1331,7 +1331,8 @@ refused → wait a minute and rerun it. If they have no such email and more than
    nothing local has to survive. A non-zero exit is a push failure: read
    `push.log` and fix it (a not-activated license is not a bug: see **License
    not activated** above). If `push.log` ends with a next-step paragraph (it
-   starts `When the evaluation finishes,`), show it to the user word for word.
+   starts `When the evaluation finishes,`), show it to the user word for word,
+   unless it says to ask for an analysis report: step 7 takes care of that.
    If the CLI warns before pushing and stops for confirmation, read the warning,
    tell the user, and add `--yes` only once the warning is understood — never by
    default.
@@ -1407,15 +1408,25 @@ refused → wait a minute and rerun it. If they have no such email and more than
    new run the same way.
 7. **Act on the watcher's `RESULT` line.**
    - **`FINISHED`** → the integration is done (on a Free Tier subsample, run
-     step 8 first). On a **Free Tier** server (the `License:` line, Deploy
-     step 1), the analysis report is what the user came for: record the run
-     (**Finish report**, its `skill_run` line only), tell the user in one
-     sentence that the integration is done and you are now preparing their
-     Tensorleap analysis report, and start the `tensorleap-analysis` skill on
-     this version right away, without asking. On any other server, tell the
-     user, and offer the next step: a Tensorleap analysis report of this
-     version (the `tensorleap-analysis` skill). Start it only if they say
-     yes. Once it runs, its closing message ends your turn, worded as that
+     step 8 first). Record the run (**Finish report**, its `skill_run` line
+     only), tell the user, and compare with the previous version (below). Then
+     comes the Tensorleap analysis report of this version, which the
+     `tensorleap-analysis` skill writes and publishes:
+     - **Write it without waiting to be asked** when the comparison is
+       `ready`, and on a **Free Tier** server (the `License:` line, Deploy
+       step 1) whatever the comparison answered. It takes a while, so the
+       evaluation's result and the comparison come first. Then say in one
+       sentence that you are now preparing their Tensorleap analysis report,
+       that it can take an hour and that they can tell you to stop, and start
+       the skill on this version right away.
+     - **Offer it** on any other server when there is no comparison to show
+       (the first version of its group, a comparison that failed, the gate
+       DISABLED, the tool not listed), and start it only if they say yes.
+     - **Neither**, on any server, when the user said they want no report,
+       when the comparison's answer links one (`version.report`: give that
+       link), or when AI access is turned off (quote the refusal).
+
+     Once the skill runs, its closing message ends your turn, worded as that
      skill says (the report-ready line, the link, the ask to press
      **Acknowledge**); don't end with your own integration summary.
      **Compare with the previous version** — before the analysis is started or
@@ -1435,20 +1446,20 @@ refused → wait a minute and rerun it. If they have no such email and more than
        are over the whole group of versions, each as last measured, not
        this step alone.
      - **The report.** A report link in the answer (`version.report`): give
-       it, and drop this step's offer of a new analysis report unless the
-       user asks for one. No link: `nextStep` is the analysis report, where
-       the progress shows, and this step already starts or offers it: don't
-       offer it twice.
-     - **`offerNewGroup` in the answer.** Ask once, giving its reason and
+       it, and no new analysis report unless the user asks for one. No link:
+       `nextStep` ends with the analysis report, where the progress shows.
+       Whether you write it or offer it is decided above, also when an older
+       server's `nextStep` only says to offer it.
+     - **`offerNewGroup` in the answer.** When you write the report without
+       being asked, skip the question: the analysis asks it after the
+       report. Otherwise ask once, giving its reason and
        what each choice does. Keep adding: this version stays in the group
        of versions. Start a new group: this version becomes the first of a
        new group and is compared with nothing, the earlier history stays
        with the earlier versions and their reports, and the choice can be
        undone (they ask you; `group: continue` does it). The question ends
        the message: the report link or offer waits until the user has
-       answered. Then call again with `group: continue` or `group: new` (on
-       a Free Tier server skip the question and go on to the analysis; the
-       tool offers it again next time).
+       answered. Then call again with `group: continue` or `group: new`.
      - **Never a tool call to the user.** The answer's `changeGroup` is for
        you alone: the call that changes the group, made only when the user
        asks. To the user say "ask me to start a new group".
@@ -1619,9 +1630,9 @@ python3 {{scripts_dir}}/skill_run.py tensorleap-integration-creation finished --
 python3 {{scripts_dir}}/skill_run.py tensorleap-integration-creation failed --outcome <short_snake_case_reason>   # when stopping on a failure
 ```
 
-Then ask the user, verbatim (on a Free Tier server, after the analysis
-report is handed over and its round of questions, never before: the report
-comes first, step 7):
+Then ask the user, verbatim. When step 7 writes the analysis report, ask only
+after it is handed over and its round of questions: the report comes first.
+Otherwise ask now, in a message of its own once any other question is answered:
 
 > May I send a short report to Tensorleap, at `license.tensorleap.ai`, so the
 > team knows how this integration went? It contains only: your Tensorleap

@@ -11,7 +11,7 @@ description: >
   report to the project's Reports tab, with evidence, the samples behind
   each finding, and concrete action items for an ML engineer.
 group: tensorleap
-version: 0.7.4
+version: 0.7.5
 globs: ["leap.yaml"]
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -230,6 +230,8 @@ presents an insight's `n_samples` as its failing count.
 
 ## Step 2: Pick the version
 
+- When the user or the skill that started this one already named the version,
+  use it and skip the questions of the next two points.
 - If the cwd has a `leap.yaml` with a project name/id, call
   `tl_list_versions` with it. Otherwise call `tl_list_projects`, show the
   projects, and ask the user which one.

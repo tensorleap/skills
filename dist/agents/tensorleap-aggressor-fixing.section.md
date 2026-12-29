@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-aggressor-fixing -->
-<!-- Tensorleap skill 'tensorleap-aggressor-fixing' v0.4.3, generated from skills/tensorleap-aggressor-fixing/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-aggressor-fixing' v0.4.4, generated from skills/tensorleap-aggressor-fixing/skill.md; do not edit here. -->
 # Fixing Tensorleap aggressors
 
 ## Flow
@@ -84,7 +84,7 @@ the version's comparison group, which the analysis report shows as progress.
   alone.
 - Give the report link when the answer has one (`version.report`). Otherwise
   its `nextStep` is the analysis report, where the progress shows: the next
-  round writes it (section 8), and section 9 offers it for the final version.
+  round writes it (section 8), and section 9 writes it for the final version.
 - `offerNewGroup` in the answer: ask once, as multiple choice, giving its
   reason and what each choice does. Keep adding: this version stays in the
   group of versions. Start a new one: this version becomes the first of a
@@ -355,10 +355,8 @@ insight that carries `automatic_tests`, offer the platform's regression test.
 Then report the final version's group of versions, as `tl_compare_versions`
 gave it for that version in section 8: it covers every round. If that
 answer is no longer at hand, call the tool again with the project and the
-version only. Offer the analysis report of the final version (the
-`tensorleap-analysis` skill), where the progress shows and which the user
-can send on; when the answer links a report of this evaluation, give that
-link instead. Without the tool, section 0's one line.
+version only. When the answer links a report of this evaluation, give that
+link. Without the tool, section 0's one line.
 
 Every decision is made on validation. At the end only, and only if the
 user agrees, report the test KPI once as a final check; nothing is
@@ -372,6 +370,12 @@ that key is absent; it outlives skill updates, which replace
 lesson and say so. Keep it anonymous: no user name, data, sample ids or file
 paths; describe the task, the data type and what worked. Save it and leave
 it; it will be sent to Tensorleap once that path exists.
+
+Last, when no report was linked above and the user did not say they want none,
+say in one sentence that you are now writing the analysis report of the final
+version, where the progress shows and which they can send on, and start the
+`tensorleap-analysis` skill on it without waiting to be asked. Without
+`tl_compare_versions`, offer it instead.
 
 ## Reference A: Levers, in order
 
