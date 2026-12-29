@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-analysis -->
-<!-- Tensorleap skill 'tensorleap-analysis' v0.7.4, generated from skills/tensorleap-analysis/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-analysis' v0.7.5, generated from skills/tensorleap-analysis/skill.md; do not edit here. -->
 # Analyzing Tensorleap results
 
 You produce a report the team reads in the project's Reports tab (plus a
@@ -211,6 +211,8 @@ presents an insight's `n_samples` as its failing count.
 
 ## Step 2: Pick the version
 
+- When the user or the skill that started this one already named the version,
+  use it and skip the questions of the next two points.
 - If the cwd has a `leap.yaml` with a project name/id, call
   `tl_list_versions` with it. Otherwise call `tl_list_projects`, show the
   projects, and ask the user which one.
