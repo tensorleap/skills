@@ -687,7 +687,9 @@ order:
    visualizers then receive the GT in that dtype, so each casts it
    (`gt.astype(np.float32)`) where it does float math; arithmetic on `uint8`
    alone wraps (`1 - gt`, `gt + 1`). Below 1.0.226, GT must be `float32`.
-9. Expand from one sample to several in training AND validation; then add the
+9. Expand from one sample to several varied ones in training AND validation
+   (different classes, with and without objects: the first ids of a split are
+   often all alike); then add the
    custom loss, the `kpi` metric (**KPIs** under Optional surfaces) and the
    optional metadata / visualizers / metrics **one at a time**, running between
    each. For metadata, sweep the four sources in
@@ -1144,7 +1146,7 @@ Use the validator as a staged signal, not a binary oracle.
   here; exit 0 "ready to push" comes once every mandatory part is in).
 - **Core:** the exit table shows preprocess, integration test, input encoder, GT
   encoder, and load_model all exercised, with no unresolved mandatory rows.
-- **Real:** several training AND validation samples pass through
+- **Real:** several varied training AND validation samples pass through
   `integration_test(...)`, no default-use warnings remain, the structured parse is
   clean, **a custom loss is registered** (required to push — the platform build
   fails without one), **the `kpi` metric is called in the test** whenever
@@ -1287,6 +1289,10 @@ refused → wait a minute and rerun it. If they have no such email and more than
    **Additional set:** if `preprocess` returns a `DataStateType.additional` subset
    and the user wasn't asked about it this session, ask now and wait for the answer
    (apply it per Authoring order step 2) before step 5.
+   **Expected values:** before the push, write down what each loss, metric and
+   metadata field should hold (type, range, when it may be missing), as section
+   1 of `reference/stored-results-check.md` says. Nothing runs for this;
+   step 7 compares the evaluation with it.
 5. **Run the push.** **The server, not your shell, is the source of truth**, and
    the ids of this push and its Evaluate are kept in `.tensorleap/runs.json`.
    Before any push or re-push, check for an earlier one: if that file exists, run
@@ -1390,7 +1396,14 @@ refused → wait a minute and rerun it. If they have no such email and more than
    `leap run stop <eval-id>`, fix, re-push (check first, step 5), and watch the
    new run the same way.
 7. **Act on the watcher's `RESULT` line.**
-   - **`FINISHED`** → the integration is done (on a Free Tier subsample, run
+   - **`FINISHED`** → the job ran, but the stored values can still be wrong: a
+     loss that fails only on some samples, or only on the platform, is stored as
+     missing with no error. **First check the stored results against the
+     expected values**, as `reference/stored-results-check.md` says (a
+     few queries and views), and on a bug fix it and evaluate again. No
+     comparison and no analysis report until the check passes, or you told the
+     user why it could not run. Skip it only after a `-u foundation` update.
+     Then the integration is done (on a Free Tier subsample, run
      step 8 first). Record the run (**Finish report**, its `skill_run` line
      only), tell the user, and compare with the previous version (below). Then
      comes the Tensorleap analysis report of this version, which the
