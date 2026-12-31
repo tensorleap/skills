@@ -180,11 +180,16 @@ diagnostics `reads` and `repeated_calls`), `score.json` (ratio to inference, evi
 - **Signal:** a handler whose per-sample cost grows with dataset size; profile repeats at
   two sample counts show super-linear growth.
 - **Static tell:** `list.index(sample_id)` or a linear search per sample; a very large
-  unlabeled state with code-loader older than 1.0.228, which checks each fetched unlabeled
-  sample's membership by scanning the id list (quadratic per state).
+  unlabeled state with code-loader older than 1.0.228 (for an evaluation, the server's own
+  version, not your pin), which checks each fetched unlabeled sample's membership by scanning
+  the id list (quadratic per state).
 - **Fix:** a dict built once, or direct indexing when ids are already positions. For the
-  membership check, upgrade code-loader to 1.0.228 or later, which looks ids up in a cached
-  set (servers have it from 1.6.129), and keep `sample_ids` a plain list.
+  membership check, the server's code-loader is what matters: the platform uses its own and
+  ignores your pin. Servers from 1.6.129 have 1.0.228, which looks ids up in a cached set; on
+  an older server, upgrade the server. Upgrade your local code-loader too, so the local profile
+  matches. If the ids are contiguous ints, `sample_ids=range(n)` with `sample_id_type=int`
+  avoids the scan from code-loader 1.0.215. Otherwise keep `sample_ids` a plain list: list
+  subclasses are rejected from 1.0.215.
 
 ## L–N. Data crossing into metrics and loss
 

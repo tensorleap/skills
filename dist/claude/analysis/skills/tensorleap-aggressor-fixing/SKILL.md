@@ -251,7 +251,7 @@ the user's picks (section 1), each with the insights in its `covers` list.
 - **A pick the analysis left without a target** (`noCardWhy`: under 1.2x,
   hard content, no single cause) can still be worked on when the user asks;
   say what the analysis found and what you can and cannot promise.
-- **Other insight types, if picked.** Out-of-Distribution and Domain Gap
+- **Other insight types (older evaluations only), if picked.** Out-of-Distribution and Domain Gap
   point to more data (A.3). Duplication or Data Leakage across splits
   inflates the KPI every comparison rests on: raise it to the user.
 - **Overfitting flag.** A split imbalance is a recommendation to the user
