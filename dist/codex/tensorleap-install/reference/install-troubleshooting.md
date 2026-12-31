@@ -646,9 +646,10 @@ restarting them clean. Schedule upgrades between runs.
 ### 48. Reinstall keeps defaulting to the old (wrong) data dir
 The previous dir persists in `~/.config/tensorleap` even after `--purge`.
 **Fix:** pass `--data-dir` explicitly. You *can* delete that config file — but only before an
-**install**, never before an `uninstall`: uninstall has no default-path fallback and with no
-recorded `data_dir` it targets the **current working directory**, `sudo rm -rf`-ing
-`./storage ./registry ./containerd ./manifests ./helm-cache`.
+**install**, never before an `uninstall`: on a CLI older than v0.0.166, uninstall has no
+default-path fallback and with no recorded `data_dir` it targets the **current working
+directory**, `sudo rm -rf`-ing `./storage ./registry ./containerd ./manifests ./helm-cache`;
+v0.0.166 to v0.0.169 target the default data dir, even if the install used a custom one.
 
 ### 48b. Changing `--data-dir`: the migration prompt is destructive both ways
 On `-d <new-path>` the installer asks about moving the data, and **`--yes` does not bypass it**:
