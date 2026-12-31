@@ -1,6 +1,6 @@
 # Migrating an integration to the ONNX-only platform
 
-Tensorleap now runs the uploaded ONNX model as it is, in onnxruntime. It no
+From server 1.6.129, Tensorleap runs the uploaded ONNX model as it is, in onnxruntime. It no
 longer converts models, so these push options are gone:
 
 | What the integration used | What the platform does now | Migration |

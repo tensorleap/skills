@@ -80,10 +80,12 @@ Hard rules:
   has a `== Codex ==` section with an `Optional: leap mcp config codex …` line: pass it on to
   the user once. The script prints it for no other assistant, so if the report has no such
   line, don't mention `leap mcp config codex`.
-- **`leap server check` does not exist.** Verified on the shipped CLI (v0.0.168): it is not a
-  registered subcommand — it silently prints the `leap server` help and **exits 0**, so a
-  script would read it as success. Never suggest it as a diagnostic. The registered
-  subcommands are exactly: `info install reinstall reset-password run stop tools uninstall upgrade`.
+- **`leap server check` does not exist.** It is not a registered subcommand: before CLI
+  v0.0.170 it silently prints the `leap server` help and **exits 0**, so a script would read it
+  as success; from v0.0.170 it fails with an unknown-command error. Never suggest it as a
+  diagnostic. The registered subcommands are exactly:
+  `info install prepare reinstall reset-password run stop tools uninstall upgrade`
+  (`prepare` from v0.0.170).
 
 The failure catalog ships alongside this skill as `reference/install-troubleshooting.md`;
 a read-only preflight script lives at `scripts/install_preflight.sh`.
@@ -327,6 +329,12 @@ if the user is in `docker` but not in `sudoers`, the run hard-fails at the datas
 prompt (catalog #7c); pick a data dir and volumes they already own and pass them explicitly,
 or have an admin pre-create and `chown` them.
 
+From CLI v0.0.170, `sudo leap server prepare` does the root steps once, so later installs and
+upgrades need no sudo. Give `prepare` and `install` the same `--data-dir`. The curl installer
+already runs it for the default data dir when it installs with sudo on Linux with Docker or
+Podman. Sudo is still needed for a different data dir, for a dataset folder that doesn't exist
+under a parent the user can't write to, and for Podman with a GPU that isn't set up.
+
 **Ports** — `4589` (HTTP), `5699` (registry), `443` (only with TLS) must be free. The
 installer does **not** check; a conflict surfaces as a late cluster-creation failure with full
 rollback. `lsof -i :4589 -i :5699` first — but **`lsof` cannot tell you whose port it is**: Docker
@@ -401,11 +409,15 @@ curl -s https://raw.githubusercontent.com/tensorleap/leap-cli/master/install.sh 
   PATH. The *server* install still requires WSL2.
 
 **No sudo at all on this machine?** Then: the CLI can be installed entirely user-local (above),
-but **`leap server install` will still demand sudo** even with a user-writable `--data-dir` —
-so book the install with whoever holds sudo (IT). Don't burn time crafting a sudoers rule for
-`leap cli upgrade`: it writes the new binary to a *randomized* `/tmp` path, so it cannot be
-safely whitelisted. Good news for afterwards — **`leap server upgrade` does not need sudo**, so
-the day-to-day user can self-serve upgrades once IT has done the initial install.
+and whoever holds sudo (IT) runs `sudo leap server prepare` **once** (CLI v0.0.170+, with the
+`--data-dir` the install will use); after that the user runs `leap server install` without sudo.
+If the CLI is only in `~/.local/bin`, IT must use its full path:
+`sudo /home/<user>/.local/bin/leap server prepare`. An account created after `prepare` also needs
+`sudo usermod -aG tensorleap <user>`. On an older CLI `leap server install` itself demands sudo,
+even with a user-writable `--data-dir`, so IT has to run it. Don't burn time crafting a sudoers
+rule for `leap cli upgrade`: it writes the new binary to a *randomized* `/tmp` path, so it cannot
+be safely whitelisted. Good news for afterwards — **`leap server upgrade` does not need sudo**, so
+the day-to-day user can self-serve upgrades once IT has done its part.
 
 ## Step 4 — Compose the install command
 
@@ -913,13 +925,14 @@ Confirm destructive flags explicitly, every time. Field caveats:
 
 - `--purge` often **fails** with `unlinkat ... permission denied` on the root-owned
   containerd/helm-cache trees (catalog #55 — a retry trap).
-- **Never run `uninstall` with an empty/deleted `~/.config/tensorleap` config.** Unlike the
-  other commands, uninstall has no default-path fallback: with no recorded `data_dir` it
+- **Never run `uninstall` with an empty/deleted `~/.config/tensorleap` config.** On a CLI older
+  than v0.0.166, uninstall has no default-path fallback: with no recorded `data_dir` it
   resolves the data dir to the **current working directory** and `sudo rm -rf`s
-  `./storage ./registry ./containerd ./manifests ./helm-cache`. (Clearing that config to
-  "start fresh" is only safe *before an install*, never before an uninstall.) Two guards,
-  every time — `cd /` first so no project directory is ever the cwd, and make the CLI resolve
-  a real path before anything destructive is typed:
+  `./storage ./registry ./containerd ./manifests ./helm-cache`. v0.0.166 to v0.0.169 fall back
+  to the default data dir instead, so if the install used a custom one, `--purge` deletes the
+  wrong dir. (Clearing that config to "start fresh" is only safe *before an install*, never
+  before an uninstall.) Two guards, every time — `cd /` first so no project directory is ever
+  the cwd, and make the CLI resolve a real path before anything destructive is typed:
 
   ```bash
   cd /
@@ -927,9 +940,13 @@ Confirm destructive flags explicitly, every time. Field caveats:
   leap server info      # must print that path — if it doesn't, STOP
   ```
 
-  If the config was already deleted and uninstall was already run from a directory containing
-  a `storage/` folder, **check that folder's contents before doing anything else** — it may
-  already have been removed, and that outranks finishing the uninstall.
+  Before v0.0.170 `leap server info` ignores that config file (it reads only `TL_DATA_DIR` or the
+  default location), so also check that `data_dir` in `~/.config/tensorleap/config.yaml` is the
+  real data dir.
+
+  If the config was already deleted and a CLI older than v0.0.166 already ran uninstall from a
+  directory containing a `storage/` folder, **check that folder's contents before doing anything
+  else** — it may already have been removed, and that outranks finishing the uninstall.
 - `install-notes.md` survives both `uninstall` and `--purge`; only `rm -rf <data-dir>`
   destroys it.
 

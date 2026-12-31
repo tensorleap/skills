@@ -195,7 +195,7 @@ not silently guess a detail the repo doesn't establish.
 
 ## Existing integrations: migrate to ONNX first
 
-Tensorleap runs the uploaded `.onnx` as it is. It no longer converts Keras
+From server 1.6.129, Tensorleap runs the uploaded `.onnx` as it is. It no longer converts Keras
 `.h5` / `.json` / TensorFlow SavedModel models, `leap push --transform-input`
 is refused, and custom Keras layers are ignored. When the repo **already has an
 integration** (or you are fixing one), check it against the list in

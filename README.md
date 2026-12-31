@@ -349,7 +349,7 @@ The `tensorleap-runtime-optimization` skill installs with the same commands as a
 file-copy installer adds every skill in this repo, and in Claude Code it is the
 `optimization` plugin. Use it on an integration that already works: `leap_integration.py`
 and `leap.yaml` at the repo root, `check_dataset()` passing, and a model file
-(`.onnx` or `.h5`) that loads locally.
+that loads locally (`.onnx`; `.h5` only for a server older than 1.6.129).
 
 ### Use it
 

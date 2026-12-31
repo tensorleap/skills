@@ -11,7 +11,7 @@
     {
       "name": "integration",
       "description": "Tensorleap's AI-assistant skills for authoring and debugging Tensorleap integrations.",
-      "version": "0.12.0",
+      "version": "0.12.1",
       "skills": [
         "tensorleap-integration-creation"
       ]
@@ -19,7 +19,7 @@
     {
       "name": "installer",
       "description": "Tensorleap's AI-assistant skill for installing, upgrading, and troubleshooting a Tensorleap server on your own machine.",
-      "version": "0.1.24",
+      "version": "0.1.25",
       "skills": [
         "tensorleap-install"
       ]
@@ -27,7 +27,7 @@
     {
       "name": "analysis",
       "description": "Tensorleap's AI-assistant skills for analyzing platform results: insights reports with evidence, sample visualizations, and action items; and fixing the failure modes found, through a plan the user approves.",
-      "version": "0.6.20",
+      "version": "0.6.21",
       "mcpServers": {
         "tensorleap": { "command": "leap", "args": ["mcp"] }
       },
@@ -39,7 +39,7 @@
     {
       "name": "optimization",
       "description": "Tensorleap's AI-assistant skills for measuring and optimizing integration runtime: model inference floor, component-level profiling, lossless fixes with equivalence checks, and a bottleneck report.",
-      "version": "0.1.14",
+      "version": "0.1.15",
       "skills": [
         "tensorleap-runtime-optimization"
       ]
@@ -47,7 +47,7 @@
     {
       "name": "troubleshooting",
       "description": "Tensorleap's AI-assistant skill for a Tensorleap server that stopped working: collects redacted evidence, finds the root cause in a field-sourced incident catalog, fixes it with your consent, and writes a support report when the fix needs a new release.",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "skills": [
         "tensorleap-troubleshoot"
       ]

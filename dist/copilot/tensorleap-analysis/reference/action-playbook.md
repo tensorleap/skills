@@ -144,7 +144,11 @@ also recommend rebalancing the splits.
   - **Neither feasible** → fall back to **training adjustments**: loss-term
     addition and sample boosting (loss weighting / oversampling), as above.
 
-## Other insight types
+## Other insight types (older evaluations only)
+
+From server 1.6.109, evaluations produce only failure modes. Use this table for
+versions evaluated on an older server; don't tell the user to expect these types
+from a new evaluation.
 
 | Type | What it means | Type-specific fields | Typical action items |
 |---|---|---|---|

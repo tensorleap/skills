@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-integration-creation -->
-<!-- Tensorleap skill 'tensorleap-integration-creation' v0.15.0, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-integration-creation' v0.15.1, generated from skills/tensorleap-integration-creation/skill.md; do not edit here. -->
 # Writing a Tensorleap integration
 
 You are authoring `leap_integration.py` (the decorator-based style), not the
@@ -181,7 +181,7 @@ not silently guess a detail the repo doesn't establish.
 
 ## Existing integrations: migrate to ONNX first
 
-Tensorleap runs the uploaded `.onnx` as it is. It no longer converts Keras
+From server 1.6.129, Tensorleap runs the uploaded `.onnx` as it is. It no longer converts Keras
 `.h5` / `.json` / TensorFlow SavedModel models, `leap push --transform-input`
 is refused, and custom Keras layers are ignored. When the repo **already has an
 integration** (or you are fixing one), check it against the list in

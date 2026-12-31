@@ -248,7 +248,8 @@ continues on the server; follow it in the UI or with `leap run info <runId> -o t
 
 ### P3. "Timed out waiting for the push model import", or the model import takes very long
 **Cause:** large models take long to import, H5 far longer than ONNX (a 16 GB H5 took over 25
-minutes where a 12 GB ONNX took 1 to 2). **Fix:** follow the import in the UI or with
+minutes where a 12 GB ONNX took 1 to 2; H5 imports only on servers older than 1.6.129, later
+ones refuse it). **Fix:** follow the import in the UI or with
 `leap run info`; don't push again while it runs. Push the ONNX export of the model when one
 exists.
 
