@@ -180,14 +180,11 @@ diagnostics `reads` and `repeated_calls`), `score.json` (ratio to inference, evi
 - **Signal:** a handler whose per-sample cost grows with dataset size; profile repeats at
   two sample counts show super-linear growth.
 - **Static tell:** `list.index(sample_id)` or a linear search per sample; a very large
-  unlabeled state given as a plain list of ids — code-loader checks each fetched unlabeled
-  sample's membership in that list, which is linear per sample (quadratic per state).
+  unlabeled state with code-loader older than 1.0.228, which checks each fetched unlabeled
+  sample's membership by scanning the id list (quadratic per state).
 - **Fix:** a dict built once, or direct indexing when ids are already positions. For the
-  membership check, give the state's ids as a list subclass with a set-backed (or
-  arithmetic, for ranges) `__contains__` — and make it **pickle as a plain list**
-  (`__reduce__` returning `(list, (list(self),))`): the platform may unpickle
-  `PreprocessResponse` contents in a process that cannot import your integration, so a
-  custom class there fails the push (only a server push reveals this; local checks pass).
+  membership check, upgrade code-loader to 1.0.228 or later, which looks ids up in a cached
+  set (servers have it from 1.6.129), and keep `sample_ids` a plain list.
 
 ## L–N. Data crossing into metrics and loss
 

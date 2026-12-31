@@ -24,8 +24,8 @@ curl -fsSLO https://raw.githubusercontent.com/tensorleap/skills/main/skills/tens
 - **The integration's own Python environment**, with code-loader installed. The skill
   runs everything through `poetry run` by default. For another environment, set `TL_PY`
   to its interpreter.
-- **A model file that loads locally**: the `.onnx` or `.h5` that `@tensorleap_load_model`
-  loads.
+- **A model file that loads locally**: the `.onnx` that `@tensorleap_load_model` loads.
+  A Keras `.h5` model runs only on servers older than 1.6.129.
 - **For the server steps** (optional): the Tensorleap CLI (`leap`), logged in to your
   server with `leap auth login`. Without it, the local measurement and fixes still run, and
   the report says the result was not validated on a server.

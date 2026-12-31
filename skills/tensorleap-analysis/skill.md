@@ -4,14 +4,14 @@ description: >
   Use when the user wants to analyze Tensorleap results for a model version,
   "analyze my tensorleap results", "leap analysis", "what did Tensorleap find",
   "insights report", or wants the platform's auto-generated insights
-  (low-performance clusters, out-of-distribution, duplication, data leakage,
-  domain gap, mislabeled samples) turned into a readable report. Fetches
+  (failure modes; in older evaluations also out-of-distribution, duplication,
+  data leakage, domain gap, mislabeled samples) turned into a readable report. Fetches
   insights and their top sample visualizations straight from the Tensorleap
   server the leap CLI is logged into (local or remote) and publishes a
   report to the project's Reports tab, with evidence, the samples behind
   each finding, and concrete action items for an ML engineer.
 group: tensorleap
-version: 0.7.6
+version: 0.7.7
 globs: ["leap.yaml"]
 alwaysApply: false
 tools: [claude, cursor, copilot, codex, windsurf, agents, devin]
@@ -692,8 +692,9 @@ per-card anatomy, language rules). You never write HTML and never embed a
 picture: author `<out-dir>/report.json`, content only, and the platform
 renders it. **The body is grouped by insight TYPE in the Insights panel's
 order** (Failure Mode → Out of Distribution → Duplication → Data Leakage →
-Domain Gap → Mislabeled; the template has each type's plain-word title, its
-`kind` and one-line meaning), one group per type present, ordered by
+Domain Gap → Mislabeled, where every type after Failure Mode comes only from
+evaluations on a server older than 1.6.109; the template has each type's
+plain-word title, its `kind` and one-line meaning), one group per type present, ordered by
 severity within the group, then the more fixable first (below). Each finding gets: chips, a bold one-sentence **bottom
 line**, the **root-cause label** (Data gap / Label quality / Mislabeling /
 Split problem / Model behavior, the family your playbook walk diagnosed,

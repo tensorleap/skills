@@ -156,7 +156,7 @@ poetry run python ~/.copilot/skills/tensorleap-runtime-optimization/scripts/tl_p
 | 3 | integration invalid (`check_dataset()` fails) | stop optimizing; the integration must work first — fix the reported error or hand over to the integration-authoring workflow |
 | 4 | environment mismatch (a GPU is present but the model runs on CPU) | install the GPU build of the model runtime, re-run `preflight`; if impossible, continue with a CPU floor and say so in the report |
 | 5 | `fit`: predicted not to fit even at the smallest batch | report it as a blocker with the numbers; look for memory candidates first |
-| 6 | the model can't be loaded standalone | check `@tensorleap_load_model` loads a local `.onnx`/`.h5`; fix, re-run |
+| 6 | the model can't be loaded standalone | check `@tensorleap_load_model` loads a local `.onnx` (`.h5` only for a server older than 1.6.129); fix, re-run |
 | 7 | a profiling pass failed | read `runs/NNN/worker-*.log`; usually a component raising on some sample — fix the integration bug (it would fail on the platform too), re-run |
 | 8 | `compare`: outputs **not equivalent** | revert the change (see Phase 4) — unless it is a correctness fix whose new outputs are the right ones: `--correctness-fix`. If the only mismatches are a few samples of a handler listed under "reads a nondeterministic input", it may be noise: re-run `profile` and `compare` once before reverting |
 | 9 | `compare`: equivalent but **no meaningful gain** over the last accepted run (integration-code time < 5%; memory objective: footprint drop < max(5%, 64 MB)) | revert, unless the change is a prerequisite for the next one, or a correctness fix (`--correctness-fix`) |

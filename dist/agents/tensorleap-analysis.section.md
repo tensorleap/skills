@@ -1,5 +1,5 @@
 <!-- BEGIN TENSORLEAP SKILL: tensorleap-analysis -->
-<!-- Tensorleap skill 'tensorleap-analysis' v0.7.6, generated from skills/tensorleap-analysis/skill.md; do not edit here. -->
+<!-- Tensorleap skill 'tensorleap-analysis' v0.7.7, generated from skills/tensorleap-analysis/skill.md; do not edit here. -->
 # Analyzing Tensorleap results
 
 You produce a report the team reads in the project's Reports tab (plus a
@@ -673,8 +673,9 @@ per-card anatomy, language rules). You never write HTML and never embed a
 picture: author `<out-dir>/report.json`, content only, and the platform
 renders it. **The body is grouped by insight TYPE in the Insights panel's
 order** (Failure Mode → Out of Distribution → Duplication → Data Leakage →
-Domain Gap → Mislabeled; the template has each type's plain-word title, its
-`kind` and one-line meaning), one group per type present, ordered by
+Domain Gap → Mislabeled, where every type after Failure Mode comes only from
+evaluations on a server older than 1.6.109; the template has each type's
+plain-word title, its `kind` and one-line meaning), one group per type present, ordered by
 severity within the group, then the more fixable first (below). Each finding gets: chips, a bold one-sentence **bottom
 line**, the **root-cause label** (Data gap / Label quality / Mislabeling /
 Split problem / Model behavior, the family your playbook walk diagnosed,
